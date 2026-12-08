@@ -254,8 +254,12 @@ struct FloatingPlayerBar: View {
                 HStack(spacing: 14) {
                     if settings.showLikeInPlayer { LikeButton(track: track, size: .title3) }
                     PlaybackOptionsMenu().buttonStyle(.plain)
-                    Button { withAnimation { model.showQueue.toggle() } } label: { Image(systemName: "list.bullet") }
+                    Button { model.toggleSidePanel(.lyrics) } label: { Image(systemName: "quote.bubble") }
                         .buttonStyle(.plain)
+                        .help("Текст песни")
+                    Button { model.toggleSidePanel(.queue) } label: { Image(systemName: "list.bullet") }
+                        .buttonStyle(.plain)
+                        .help("Очередь")
                     VolumeControl(width: 80)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -298,7 +302,11 @@ struct QueueView: View {
             }
 
             let items = showHistory ? player.history.reversed() : player.upNext
-            if items.isEmpty {
+            if items.isEmpty && player.isWave && !showHistory {
+                ContentUnavailableView("Играет «Моя волна»", systemImage: "dot.radiowaves.left.and.right",
+                                       description: Text("Следующие треки подбираются на ходу"))
+                    .frame(maxHeight: .infinity)
+            } else if items.isEmpty {
                 ContentUnavailableView(showHistory ? "История пуста" : "Очередь пуста",
                                        systemImage: "list.bullet")
                     .frame(maxHeight: .infinity)
@@ -319,7 +327,6 @@ struct QueueView: View {
                 .scrollContentBackground(.hidden)
             }
         }
-        .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
     }
 }
 
@@ -392,6 +399,7 @@ struct NowPlayingView: View {
     @Environment(Player.self) private var player
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
+    @State private var showLyrics = false
 
     var body: some View {
         ZStack {
@@ -431,8 +439,13 @@ struct NowPlayingView: View {
                             ScrubBar()
                             TransportControls(large: true)
                             HStack {
-                                VolumeControl(width: 220)
+                                VolumeControl(width: 200)
                                 Spacer()
+                                Button { withAnimation(.spring(duration: 0.4)) { showLyrics.toggle() } } label: {
+                                    Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                                }
+                                .buttonStyle(.plain)
+                                .help("Текст песни")
                                 PlaybackOptionsMenu().buttonStyle(.plain)
                             }
                         }
@@ -441,7 +454,12 @@ struct NowPlayingView: View {
                         .appGlass(.rect(cornerRadius: 32))
                     }
 
-                    if settings.nowPlayingShowsQueue && !player.upNext.isEmpty {
+                    if showLyrics {
+                        LyricsView(large: true)
+                            .frame(width: 460, height: 560)
+                            .appGlass(.rect(cornerRadius: 32))
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    } else if settings.nowPlayingShowsQueue && !player.upNext.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Далее").font(.title2.bold()).padding(.horizontal, 12)
                             ScrollView {

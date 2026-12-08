@@ -45,11 +45,18 @@ final class YandexMusicAPI: Sendable {
     private func makeRequest(_ path: String, query: [String: String] = [:], form: [String: String]? = nil) -> URLRequest {
         var comps = URLComponents(string: Self.base + path)!
         if !query.isEmpty {
-            comps.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            // Encode strictly: base64 signatures contain "+", "/" and "=".
+            var strict = CharacterSet.alphanumerics
+            strict.insert(charactersIn: "-._~")
+            comps.percentEncodedQueryItems = query.sorted { $0.key < $1.key }.map {
+                URLQueryItem(name: $0.key, value: $0.value.addingPercentEncoding(withAllowedCharacters: strict))
+            }
         }
         var req = URLRequest(url: comps.url!)
         req.setValue("OAuth \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+        // Some endpoints (lyrics) only answer to the official clients.
+        req.setValue("YandexMusicAndroid/24023621", forHTTPHeaderField: "X-Yandex-Music-Client")
         if let form {
             req.httpMethod = "POST"
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -181,6 +188,35 @@ final class YandexMusicAPI: Sendable {
         if let lastTrackID { q["queue"] = lastTrackID }
         let r: RotorResult = try await get("/rotor/station/\(station)/tracks", query: q)
         return r.sequence.items.compactMap(\.track)
+    }
+
+    // MARK: - Lyrics
+
+    private struct LyricsInfo: Decodable {
+        let downloadUrl: String
+        let writers: [String]?
+    }
+
+    /// Fetches synced (LRC) lyrics when available, otherwise plain text. Returns nil if the track has none.
+    func lyrics(trackID: String) async throws -> Lyrics? {
+        for format in ["LRC", "TEXT"] {
+            let ts = String(Int(Date().timeIntervalSince1970))
+            let key = SymmetricKey(data: Data("p93jhgh689SBReK6ghtw62".utf8))
+            let mac = HMAC<SHA256>.authenticationCode(for: Data("\(trackID)\(ts)".utf8), using: key)
+            let sign = Data(mac).base64EncodedString()
+            let info: LyricsInfo
+            do {
+                info = try await get("/tracks/\(trackID)/lyrics", query: ["format": format, "timeStamp": ts, "sign": sign])
+            } catch {
+                continue
+            }
+            guard let url = URL(string: info.downloadUrl) else { continue }
+            let (data, _) = try await session.data(from: url)
+            let text = String(decoding: data, as: UTF8.self)
+            let parsed = Lyrics.parse(text, synced: format == "LRC", writers: info.writers ?? [])
+            if !parsed.lines.isEmpty { return parsed }
+        }
+        return nil
     }
 
     // MARK: - Streaming

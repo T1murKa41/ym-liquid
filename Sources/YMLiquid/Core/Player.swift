@@ -38,8 +38,9 @@ final class Player {
         guard let index, queue.indices.contains(index) else { return nil }
         return queue[index]
     }
+    /// Upcoming tracks. Hidden while "My Wave" plays — the wave is meant to be a surprise.
     var upNext: [Track] {
-        guard let index, index + 1 < queue.count else { return [] }
+        guard !isWave, let index, index + 1 < queue.count else { return [] }
         return Array(queue[(index + 1)...])
     }
     var history: [Track] {

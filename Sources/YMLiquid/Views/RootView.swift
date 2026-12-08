@@ -49,7 +49,7 @@ struct MainView: View {
                     }
                 }
                 .background { AmbientBackground() }
-                .inspector(isPresented: $model.showQueue) { QueueView() }
+                .inspector(isPresented: $model.showQueue) { SidePanel() }
             }
             .searchable(text: $model.searchQuery, placement: .sidebar, prompt: "Поиск")
             .toolbar(removing: settings.playerPlacement == .toolbar ? .title : nil)
@@ -63,7 +63,11 @@ struct MainView: View {
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         PlaybackOptionsMenu()
-                        Button { withAnimation { model.showQueue.toggle() } } label: {
+                        Button { model.toggleSidePanel(.lyrics) } label: {
+                            Image(systemName: "quote.bubble")
+                        }
+                        .help("Текст песни")
+                        Button { model.toggleSidePanel(.queue) } label: {
                             Image(systemName: "list.bullet")
                         }
                         .help("Очередь")

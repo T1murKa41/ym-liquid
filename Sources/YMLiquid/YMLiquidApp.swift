@@ -71,8 +71,10 @@ struct PlaybackCommands: Commands {
             Button("Открыть плеер") { withAnimation(.spring(duration: 0.45)) { model.showNowPlaying.toggle() } }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(model.player.current == nil)
-            Button("Очередь") { withAnimation { model.showQueue.toggle() } }
+            Button("Очередь") { model.toggleSidePanel(.queue) }
                 .keyboardShortcut("u", modifiers: [.command, .option])
+            Button("Текст песни") { model.toggleSidePanel(.lyrics) }
+                .keyboardShortcut("t", modifiers: [.command, .option])
         }
     }
 }

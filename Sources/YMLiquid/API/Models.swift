@@ -205,3 +205,43 @@ struct Account: Decodable {
 
     var name: String { displayName ?? fullName ?? login ?? "Аккаунт" }
 }
+
+struct Lyrics {
+    struct Line: Identifiable {
+        let id: Int
+        let time: Double?
+        let text: String
+    }
+
+    let lines: [Line]
+    let synced: Bool
+    let writers: [String]
+
+    /// Parses LRC ("[mm:ss.xx] text") or plain text.
+    static func parse(_ raw: String, synced: Bool, writers: [String]) -> Lyrics {
+        var lines: [Line] = []
+        for rawLine in raw.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if synced {
+                guard line.hasPrefix("["), let close = line.firstIndex(of: "]") else { continue }
+                let stamp = line[line.index(after: line.startIndex)..<close].split(separator: ":")
+                guard stamp.count == 2, let m = Double(stamp[0]), let s = Double(stamp[1]) else { continue }
+                let text = line[line.index(after: close)...].trimmingCharacters(in: .whitespaces)
+                lines.append(Line(id: lines.count, time: m * 60 + s, text: text))
+            } else {
+                lines.append(Line(id: lines.count, time: nil, text: line))
+            }
+        }
+        // Trim empty lines at the edges of plain text.
+        if !synced {
+            while lines.first?.text.isEmpty == true { lines.removeFirst() }
+            while lines.last?.text.isEmpty == true { lines.removeLast() }
+        }
+        return Lyrics(lines: lines, synced: synced && !lines.isEmpty, writers: writers)
+    }
+
+    func activeIndex(at time: Double) -> Int? {
+        guard synced else { return nil }
+        return lines.lastIndex { ($0.time ?? .infinity) <= time + 0.25 }
+    }
+}

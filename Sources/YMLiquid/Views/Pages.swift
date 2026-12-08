@@ -159,7 +159,9 @@ struct WaveView: View {
                 if waveActive, let cur = player.current {
                     VStack(alignment: .leading, spacing: 8) {
                         SectionTitle(title: "Сейчас в волне")
-                        TrackList(tracks: [cur] + player.upNext.prefix(8), showHeader: false, compact: true)
+                        TrackList(tracks: [cur], showHeader: false, compact: true)
+                        Text("Следующий трек волна подберёт сама")
+                            .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 30)
                     }
                     .frame(maxWidth: 820)
                 }

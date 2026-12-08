@@ -62,6 +62,16 @@ final class AppModel {
     }
     var showNowPlaying = false
     var showQueue = false
+    enum SidePanelMode: Hashable { case queue, lyrics }
+    var sidePanel: SidePanelMode = .queue
+
+    /// Opens the side panel on the given tab, or closes it if that tab is already showing.
+    func toggleSidePanel(_ mode: SidePanelMode) {
+        withAnimation {
+            if showQueue && sidePanel == mode { showQueue = false }
+            else { sidePanel = mode; showQueue = true }
+        }
+    }
 
     let settings: AppSettings
     let player: Player
