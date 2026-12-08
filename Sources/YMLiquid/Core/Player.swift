@@ -1,6 +1,6 @@
 import AVFoundation
 import MediaPlayer
-import AppKit
+import SwiftUI
 
 @MainActor
 @Observable
@@ -14,13 +14,23 @@ final class Player {
     private(set) var duration: Double = 0
     private(set) var isWave = false
     private(set) var isShuffled = false
+    private(set) var coverColor: Color?
+    private(set) var sleepTimerEnd: Date?
     var currentTime: Double = 0
     var repeatMode: RepeatMode = .off
     var lastError: String?
     var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.8 {
         didSet {
+            fadeTask?.cancel()
             av.volume = Float(volume)
             UserDefaults.standard.set(volume, forKey: "volume")
+        }
+    }
+    var rate: Double = UserDefaults.standard.object(forKey: "rate") as? Double ?? 1 {
+        didSet {
+            av.defaultRate = Float(rate)
+            if isPlaying { av.rate = Float(rate) }
+            UserDefaults.standard.set(rate, forKey: "rate")
         }
     }
 
@@ -32,18 +42,27 @@ final class Player {
         guard let index, index + 1 < queue.count else { return [] }
         return Array(queue[(index + 1)...])
     }
+    var history: [Track] {
+        guard let index, index > 0 else { return [] }
+        return Array(queue[..<index])
+    }
 
     @ObservationIgnored var api: YandexMusicAPI?
+    @ObservationIgnored let settings: AppSettings
     @ObservationIgnored private let av = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var fadeTask: Task<Void, Never>?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored private var isFetchingWave = false
     @ObservationIgnored private var originalOrder: [Track] = []
     @ObservationIgnored var isScrubbing = false
 
-    init() {
+    init(settings: AppSettings) {
+        self.settings = settings
         av.volume = Float(volume)
+        av.defaultRate = Float(rate)
         av.automaticallyWaitsToMinimizeStalling = true
 
         timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
@@ -93,6 +112,32 @@ final class Player {
         loadCurrent()
     }
 
+    func playNext(_ track: Track) {
+        guard track.available else { return }
+        guard let index else { play([track]); return }
+        if let existing = queue.firstIndex(of: track), existing > index { queue.remove(at: existing) }
+        queue.insert(track, at: index + 1)
+        originalOrder.append(track)
+    }
+
+    func addToQueue(_ track: Track) {
+        guard track.available else { return }
+        guard index != nil else { play([track]); return }
+        queue.append(track)
+        originalOrder.append(track)
+    }
+
+    func removeFromQueue(_ track: Track) {
+        guard let i = queue.firstIndex(of: track), i != index else { return }
+        queue.remove(at: i)
+        if let index, i < index { self.index = index - 1 }
+    }
+
+    func clearUpNext() {
+        guard let index else { return }
+        queue = Array(queue[...index])
+    }
+
     func toggleShuffle() {
         guard !isWave, let cur = current else { return }
         isShuffled.toggle()
@@ -114,7 +159,7 @@ final class Player {
     func togglePlay() {
         guard current != nil else { return }
         if av.currentItem == nil { loadCurrent(); return }
-        isPlaying ? av.pause() : av.play()
+        fade(toPlaying: !isPlaying)
     }
 
     func next() {
@@ -122,7 +167,8 @@ final class Player {
         if index + 1 < queue.count {
             self.index = index + 1
             loadCurrent()
-        } else if isWave {
+        } else if isWave || (settings.continueWithWave && repeatMode == .off) {
+            isWave = true
             Task {
                 await fetchMoreWave()
                 if index + 1 < queue.count { self.index = index + 1; loadCurrent() }
@@ -152,6 +198,10 @@ final class Player {
         updateNowPlayingPlayback()
     }
 
+    func skip(by seconds: Double) {
+        seek(to: min(max(0, currentTime + seconds), max(duration - 1, 0)))
+    }
+
     func stop() {
         loadTask?.cancel()
         av.replaceCurrentItem(with: nil)
@@ -160,7 +210,49 @@ final class Player {
         isWave = false
         currentTime = 0
         duration = 0
+        coverColor = nil
+        setSleepTimer(minutes: nil)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    // MARK: - Sleep timer
+
+    func setSleepTimer(minutes: Int?) {
+        sleepTask?.cancel()
+        guard let minutes else { sleepTimerEnd = nil; return }
+        let end = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepTimerEnd = end
+        sleepTask = Task {
+            try? await Task.sleep(until: .now + .seconds(Double(minutes) * 60), clock: .continuous)
+            guard !Task.isCancelled else { return }
+            if isPlaying { fade(toPlaying: false, duration: 3) }
+            sleepTimerEnd = nil
+        }
+    }
+
+    // MARK: - Internals
+
+    private func fade(toPlaying playing: Bool, duration custom: Double? = nil) {
+        let d = custom ?? settings.fadeDuration
+        fadeTask?.cancel()
+        let target = Float(volume)
+        guard d > 0.01 else {
+            av.volume = target
+            playing ? av.play() : av.pause()
+            return
+        }
+        if playing { av.volume = 0; av.play() }
+        let start = av.volume
+        fadeTask = Task {
+            let steps = 20
+            for i in 1...steps {
+                try? await Task.sleep(for: .seconds(d / Double(steps)))
+                if Task.isCancelled { return }
+                let p = Float(i) / Float(steps)
+                av.volume = playing ? target * p : start * (1 - p)
+            }
+            if !playing { av.pause(); av.volume = target }
+        }
     }
 
     private func trackEnded() {
@@ -175,16 +267,20 @@ final class Player {
     private func loadCurrent() {
         guard let track = current, let api else { return }
         loadTask?.cancel()
+        fadeTask?.cancel()
         av.pause()
+        av.volume = Float(volume)
         lastError = nil
         currentTime = 0
         duration = track.duration
         isBuffering = true
         updateNowPlayingInfo()
+        updateCoverColor(for: track)
 
+        let hq = settings.highQuality
         loadTask = Task {
             do {
-                let url = try await api.streamURL(trackID: track.id)
+                let url = try await api.streamURL(trackID: track.id, highQuality: hq)
                 try Task.checkCancellation()
                 av.replaceCurrentItem(with: AVPlayerItem(url: url))
                 av.play()
@@ -198,6 +294,14 @@ final class Player {
         }
     }
 
+    private func updateCoverColor(for track: Track) {
+        guard let url = track.coverURL(100) else { coverColor = nil; return }
+        Task {
+            guard let img = await ImageCache.shared.image(for: url), current == track else { return }
+            withAnimation(.easeInOut(duration: 0.8)) { coverColor = img.vividAverageColor }
+        }
+    }
+
     private func fetchMoreWave() async {
         guard isWave, !isFetchingWave, let api else { return }
         isFetchingWave = true
@@ -205,6 +309,7 @@ final class Player {
         guard let more = try? await api.waveTracks(after: queue.last?.id) else { return }
         let fresh = more.filter { t in t.available && !queue.contains(t) }
         queue.append(contentsOf: fresh)
+        originalOrder.append(contentsOf: fresh)
     }
 
     // MARK: - Now Playing / media keys
@@ -258,7 +363,7 @@ final class Player {
     private func updateNowPlayingPlayback() {
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo?[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
-        center.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? 1.0 : 0.0
+        center.nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
         if duration > 0 { center.nowPlayingInfo?[MPMediaItemPropertyPlaybackDuration] = duration }
         center.playbackState = isPlaying ? .playing : (current == nil ? .stopped : .paused)
     }

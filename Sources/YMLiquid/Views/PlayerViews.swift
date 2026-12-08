@@ -3,14 +3,16 @@ import SwiftUI
 // MARK: - Shared controls
 
 struct ScrubBar: View {
+    var showTimes = true
     @Environment(Player.self) private var player
+    @Environment(AppSettings.self) private var settings
     @State private var dragValue: Double?
 
     var body: some View {
         let total = max(player.duration, 1)
         let value = dragValue ?? player.currentTime
         HStack(spacing: 10) {
-            Text(formatTime(value)).frame(width: 44, alignment: .trailing)
+            if showTimes { Text(formatTime(value)).frame(width: 44, alignment: .trailing) }
             Slider(
                 value: Binding(get: { min(value, total) }, set: { dragValue = $0 }),
                 in: 0...total
@@ -22,7 +24,12 @@ struct ScrubBar: View {
                 }
             }
             .controlSize(.small)
-            Text(formatTime(player.duration)).frame(width: 44, alignment: .leading)
+            if showTimes {
+                Text(settings.showRemainingTime ? "-" + formatTime(max(0, player.duration - value)) : formatTime(player.duration))
+                    .frame(width: 48, alignment: .leading)
+                    .onTapGesture { settings.showRemainingTime.toggle() }
+                    .help("Нажмите, чтобы переключить оставшееся время")
+            }
         }
         .font(.caption.monospacedDigit())
         .foregroundStyle(.secondary)
@@ -31,16 +38,19 @@ struct ScrubBar: View {
 
 struct TransportControls: View {
     var large = false
+    var showModes = true
     @Environment(Player.self) private var player
 
     var body: some View {
-        HStack(spacing: large ? 26 : 18) {
-            Button { player.toggleShuffle() } label: {
-                Image(systemName: "shuffle")
-                    .foregroundStyle(player.isShuffled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+        HStack(spacing: large ? 26 : 16) {
+            if showModes {
+                Button { player.toggleShuffle() } label: {
+                    Image(systemName: "shuffle")
+                        .foregroundStyle(player.isShuffled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                }
+                .disabled(player.isWave)
+                .help("Перемешать")
             }
-            .disabled(player.isWave)
-            .help("Перемешать")
 
             Button { player.previous() } label: { Image(systemName: "backward.fill") }
                 .help("Предыдущий")
@@ -52,102 +62,336 @@ struct TransportControls: View {
                         .opacity(player.isBuffering ? 0 : 1)
                     if player.isBuffering { ProgressView().controlSize(.small) }
                 }
-                .font(large ? .system(size: 30, weight: .bold) : .title2.weight(.bold))
-                .frame(width: large ? 72 : 46, height: large ? 72 : 46)
+                .font(large ? .system(size: 34, weight: .bold) : .title2)
+                .frame(width: large ? 64 : 28, height: large ? 64 : 28)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
             .help("Играть / Пауза")
 
             Button { player.next() } label: { Image(systemName: "forward.fill") }
                 .help("Следующий")
 
-            Button { player.cycleRepeat() } label: {
-                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                    .foregroundStyle(player.repeatMode == .off ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+            if showModes {
+                Button { player.cycleRepeat() } label: {
+                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                        .foregroundStyle(player.repeatMode == .off ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                }
+                .help("Повтор")
             }
-            .help("Повтор")
         }
         .buttonStyle(.plain)
         .font(large ? .title : .title3)
+        .disabled(player.current == nil)
     }
 }
 
 struct VolumeControl: View {
+    var width: CGFloat = 96
     @Environment(Player.self) private var player
 
     var body: some View {
         @Bindable var player = player
         HStack(spacing: 6) {
-            Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.fill")
                 .foregroundStyle(.secondary)
-                .frame(width: 22)
+                .frame(width: 18)
                 .onTapGesture { player.volume = player.volume == 0 ? 0.7 : 0 }
-            Slider(value: $player.volume, in: 0...1).controlSize(.small).frame(width: 96)
+            Slider(value: $player.volume, in: 0...1).controlSize(.mini).frame(width: width)
+            Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary).font(.caption)
         }
     }
 }
 
-// MARK: - Floating bottom bar
+/// Speed + sleep timer menu.
+struct PlaybackOptionsMenu: View {
+    @Environment(Player.self) private var player
 
-struct PlayerBar: View {
+    var body: some View {
+        @Bindable var player = player
+        Menu {
+            Picker("Скорость", selection: $player.rate) {
+                ForEach([0.5, 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
+                    Text(r == 1 ? "Обычная (1×)" : "\(r.formatted())×").tag(r)
+                }
+            }
+            Divider()
+            Menu("Таймер сна") {
+                ForEach([5, 15, 30, 45, 60, 90], id: \.self) { m in
+                    Button("\(m) мин") { player.setSleepTimer(minutes: m) }
+                }
+                if player.sleepTimerEnd != nil {
+                    Divider()
+                    Button("Выключить таймер") { player.setSleepTimer(minutes: nil) }
+                }
+            }
+            Divider()
+            Button("Перемотать на 15 с назад") { player.skip(by: -15) }
+            Button("Перемотать на 15 с вперёд") { player.skip(by: 15) }
+        } label: {
+            Image(systemName: player.sleepTimerEnd != nil ? "moon.zzz.fill" : "ellipsis.circle")
+        }
+        .menuIndicator(.hidden)
+        .help("Скорость, таймер сна")
+    }
+}
+
+// MARK: - Music-style LCD in the toolbar
+
+struct LCDView: View {
     @Environment(Player.self) private var player
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
+    @State private var hovering = false
+    @State private var dragValue: Double?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let track = player.current {
+                Button { withAnimation(.spring(duration: 0.45)) { model.showNowPlaying = true } } label: {
+                    CoverImage(url: track.coverURL(100), cornerRadius: 4)
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 4)
+                .help("Открыть плеер")
+
+                ZStack(alignment: .bottom) {
+                    VStack(spacing: 0) {
+                        Text(track.displayTitle).font(.callout.weight(.medium)).lineLimit(1)
+                        Text([track.artistNames, track.albumTitle].compactMap { $0 }.joined(separator: " — "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .padding(.horizontal, 30)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    progress
+                }
+                .overlay(alignment: .trailing) {
+                    if settings.showLikeInPlayer && hovering {
+                        LikeButton(track: track, size: .callout).padding(.trailing, 8).padding(.bottom, 6)
+                    }
+                }
+            } else {
+                Image(systemName: "music.note")
+                    .font(.title3)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(minWidth: 240, idealWidth: 460, maxWidth: 560)
+        .frame(height: 46)
+        .onHover { hovering = $0 }
+    }
+
+    private var progress: some View {
+        GeometryReader { geo in
+            let total = max(player.duration, 1)
+            let value = dragValue ?? player.currentTime
+            ZStack(alignment: .leading) {
+                if hovering {
+                    HStack {
+                        Text(formatTime(value))
+                        Spacer()
+                        Text("-" + formatTime(max(0, player.duration - value)))
+                    }
+                    .font(.system(size: 9).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .offset(y: -7)
+                }
+                Capsule().fill(.primary.opacity(0.12)).frame(height: 3)
+                Capsule().fill(.primary.opacity(0.55))
+                    .frame(width: geo.size.width * min(1, value / total), height: 3)
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { g in
+                        player.isScrubbing = true
+                        dragValue = min(max(0, g.location.x / geo.size.width), 1) * total
+                    }
+                    .onEnded { _ in
+                        if let v = dragValue { player.seek(to: v) }
+                        dragValue = nil
+                        player.isScrubbing = false
+                    }
+            )
+        }
+        .frame(height: 14)
+    }
+}
+
+// MARK: - Floating bottom bar (alternative layout)
+
+struct FloatingPlayerBar: View {
+    @Environment(Player.self) private var player
+    @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         if let track = player.current {
-            GlassEffectContainer(spacing: 16) {
-                HStack(spacing: 18) {
-                    Button { withAnimation(.spring(duration: 0.45)) { model.showNowPlaying = true } } label: {
-                        HStack(spacing: 12) {
-                            CoverImage(url: track.coverURL(200), cornerRadius: 12)
-                                .frame(width: 52, height: 52)
-                                .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(track.displayTitle).font(.headline).lineLimit(1)
-                                Text(track.artistNames).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                            }
+            HStack(spacing: 18) {
+                Button { withAnimation(.spring(duration: 0.45)) { model.showNowPlaying = true } } label: {
+                    HStack(spacing: 12) {
+                        CoverImage(url: track.coverURL(200), cornerRadius: 10)
+                            .frame(width: 48, height: 48)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.displayTitle).font(.headline).lineLimit(1)
+                            Text(track.artistNames).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help("Открыть плеер")
-
-                    VStack(spacing: 4) {
-                        TransportControls()
-                        ScrubBar().frame(minWidth: 280, maxWidth: 460)
-                    }
-                    .layoutPriority(1)
-
-                    HStack(spacing: 14) {
-                        LikeButton(track: track, size: .title3)
-                        VolumeControl()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .rect(cornerRadius: 30))
-            }
-            .overlay(alignment: .top) {
-                if let err = player.lastError {
-                    Text(err)
-                        .font(.caption)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .glassEffect(.regular.tint(.orange.opacity(0.4)), in: .capsule)
-                        .offset(y: -36)
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(spacing: 2) {
+                    TransportControls()
+                    ScrubBar().frame(minWidth: 260, maxWidth: 440)
                 }
+                .layoutPriority(1)
+
+                HStack(spacing: 14) {
+                    if settings.showLikeInPlayer { LikeButton(track: track, size: .title3) }
+                    PlaybackOptionsMenu().buttonStyle(.plain)
+                    Button { withAnimation { model.showQueue.toggle() } } label: { Image(systemName: "list.bullet") }
+                        .buttonStyle(.plain)
+                    VolumeControl(width: 80)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .appGlass(.rect(cornerRadius: 28))
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }
 
+// MARK: - Queue inspector
+
+struct QueueView: View {
+    @Environment(Player.self) private var player
+    @State private var showHistory = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Picker("", selection: $showHistory) {
+                    Text("Далее").tag(false)
+                    Text("История").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if !showHistory && !player.upNext.isEmpty {
+                    Button("Очистить") { player.clearUpNext() }.buttonStyle(.borderless)
+                }
+            }
+            .padding(12)
+
+            if let cur = player.current, !showHistory {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Сейчас играет").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    QueueRow(track: cur, highlighted: true)
+                }
+                .padding(.horizontal, 12)
+            }
+
+            let items = showHistory ? player.history.reversed() : player.upNext
+            if items.isEmpty {
+                ContentUnavailableView(showHistory ? "История пуста" : "Очередь пуста",
+                                       systemImage: "list.bullet")
+                    .frame(maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(Array(items.enumerated()), id: \.offset) { _, t in
+                        QueueRow(track: t, highlighted: false)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) { player.jump(to: t) }
+                            .contextMenu {
+                                Button("Воспроизвести") { player.jump(to: t) }
+                                if !showHistory { Button("Убрать из очереди") { player.removeFromQueue(t) } }
+                            }
+                            .listRowSeparator(.hidden)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
+    }
+}
+
+private struct QueueRow: View {
+    let track: Track
+    let highlighted: Bool
+    var body: some View {
+        HStack(spacing: 10) {
+            CoverImage(url: track.coverURL(100), cornerRadius: 5).frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.displayTitle).lineLimit(1).foregroundStyle(highlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                Text(track.artistNames).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Text(formatTime(track.duration)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 // MARK: - Full-screen "Now playing"
+
+struct NowPlayingCover: View {
+    let track: Track
+    let size: CGFloat
+    @Environment(Player.self) private var player
+    @Environment(AppSettings.self) private var settings
+    @State private var angle: Double = 0
+
+    var body: some View {
+        Group {
+            switch settings.nowPlayingCover {
+            case .square:
+                CoverImage(url: track.coverURL(800), cornerRadius: max(settings.coverRadius, 12))
+                    .frame(width: size, height: size)
+                    .scaleEffect(player.isPlaying ? 1 : 0.9)
+                    .animation(.spring(duration: 0.5, bounce: 0.35), value: player.isPlaying)
+            case .circle:
+                CoverImage(url: track.coverURL(800), cornerRadius: size / 2)
+                    .frame(width: size, height: size)
+                    .rotationEffect(.degrees(angle))
+            case .vinyl:
+                ZStack {
+                    Circle().fill(.black)
+                    ForEach(0..<8) { i in
+                        Circle().stroke(.white.opacity(0.06), lineWidth: 1).padding(CGFloat(i) * size * 0.03 + 6)
+                    }
+                    CoverImage(url: track.coverURL(400), cornerRadius: size * 0.2)
+                        .frame(width: size * 0.4, height: size * 0.4)
+                    Circle().fill(.black).frame(width: size * 0.04)
+                    Circle()
+                        .fill(AngularGradient(colors: [.clear, .white.opacity(0.12), .clear, .white.opacity(0.08), .clear], center: .center))
+                }
+                .frame(width: size, height: size)
+                .rotationEffect(.degrees(angle))
+            }
+        }
+        .shadow(color: .black.opacity(0.45), radius: 40, y: 20)
+        .task(id: player.isPlaying) {
+            guard settings.nowPlayingCover != .square, player.isPlaying else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(33))
+                angle = (angle + 0.6).truncatingRemainder(dividingBy: 360)
+            }
+        }
+    }
+}
 
 struct NowPlayingView: View {
     @Environment(Player.self) private var player
     @Environment(AppModel.self) private var model
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         ZStack {
@@ -156,7 +400,7 @@ struct NowPlayingView: View {
                     .overlay { CoverImage(url: url, cornerRadius: 0).scaledToFill() }
                     .blur(radius: 100, opaque: true)
                     .saturation(1.6)
-                    .overlay(Color.black.opacity(0.25))
+                    .overlay(Color.black.opacity(0.3))
                     .id(url)
                     .transition(.opacity)
             } else {
@@ -165,51 +409,59 @@ struct NowPlayingView: View {
 
             if let track = player.current {
                 HStack(alignment: .center, spacing: 48) {
-                    VStack(spacing: 28) {
-                        CoverImage(url: track.coverURL(800), cornerRadius: 28)
-                            .frame(width: 340, height: 340)
-                            .shadow(color: .black.opacity(0.45), radius: 40, y: 20)
-                            .scaleEffect(player.isPlaying ? 1 : 0.92)
-                            .animation(.spring(duration: 0.5, bounce: 0.35), value: player.isPlaying)
+                    VStack(spacing: 26) {
+                        NowPlayingCover(track: track, size: 340)
 
                         VStack(spacing: 6) {
                             HStack(spacing: 10) {
                                 Text(track.displayTitle)
-                                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                                    .font(.system(size: 26, weight: .bold))
                                     .lineLimit(1)
-                                LikeButton(track: track, size: .title2)
+                                if settings.showLikeInPlayer { LikeButton(track: track, size: .title2) }
                             }
-                            Text(track.artistNames).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                            Button {
+                                if let a = track.artists.first { model.open(.artist(id: a.id)) }
+                            } label: {
+                                Text(track.artistNames).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .buttonStyle(.plain)
                         }
 
                         VStack(spacing: 14) {
                             ScrubBar()
-                            GlassEffectContainer { TransportControls(large: true) }
-                            VolumeControl()
+                            TransportControls(large: true)
+                            HStack {
+                                VolumeControl(width: 220)
+                                Spacer()
+                                PlaybackOptionsMenu().buttonStyle(.plain)
+                            }
                         }
-                        .frame(width: 400)
+                        .frame(width: 420)
                         .padding(24)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 32))
+                        .appGlass(.rect(cornerRadius: 32))
                     }
 
-                    if !player.upNext.isEmpty {
+                    if settings.nowPlayingShowsQueue && !player.upNext.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Далее").font(.title2.bold()).padding(.horizontal, 12)
                             ScrollView {
                                 LazyVStack(spacing: 2) {
-                                    ForEach(player.upNext.prefix(50)) { t in
-                                        TrackRow(track: t, isCurrent: false, isPlaying: false) { player.jump(to: t) }
+                                    ForEach(Array(player.upNext.prefix(50).enumerated()), id: \.offset) { i, t in
+                                        TrackRow(track: t, number: i + 1, isCurrent: false, isPlaying: false, forceCompact: true) {
+                                            player.jump(to: t)
+                                        }
                                     }
                                 }
                             }
                             .scrollIndicators(.never)
                         }
-                        .frame(width: 360, height: 520)
+                        .frame(width: 380, height: 540)
                         .padding(14)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 32))
+                        .appGlass(.rect(cornerRadius: 32))
                     }
                 }
                 .padding(40)
+                .environment(\.colorScheme, .dark)
             }
         }
         .ignoresSafeArea()
@@ -230,5 +482,36 @@ struct NowPlayingView: View {
 
     private func close() {
         withAnimation(.spring(duration: 0.45)) { model.showNowPlaying = false }
+    }
+}
+
+// MARK: - Menu bar mini player
+
+struct MiniPlayerView: View {
+    @Environment(Player.self) private var player
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let track = player.current {
+                HStack(spacing: 12) {
+                    CoverImage(url: track.coverURL(200), cornerRadius: 10).frame(width: 64, height: 64)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.displayTitle).font(.headline).lineLimit(2)
+                        Text(track.artistNames).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    LikeButton(track: track, size: .title3)
+                }
+                ScrubBar()
+                TransportControls()
+                VolumeControl(width: 160)
+            } else {
+                ContentUnavailableView("Ничего не играет", systemImage: "music.note",
+                                       description: Text("Включите трек в главном окне"))
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
     }
 }

@@ -10,33 +10,69 @@ struct YMLiquidApp: App {
     }
 
     var body: some Scene {
+        @Bindable var settings = model.settings
+
         WindowGroup("YM Liquid") {
-            RootView()
-                .environment(model)
-                .environment(model.player)
-                .frame(minWidth: 960, minHeight: 640)
-                .tint(.orange)
+            themed(RootView())
+                .frame(minWidth: 1000, minHeight: 660)
                 .onAppear { NSApplication.shared.activate() }
         }
+        .defaultSize(width: 1320, height: 840)
         .windowToolbarStyle(.unified)
-        .commands {
-            CommandMenu("Воспроизведение") {
-                Button(model.player.isPlaying ? "Пауза" : "Играть") { model.player.togglePlay() }
-                    .keyboardShortcut("p", modifiers: .command)
-                Button("Следующий трек") { model.player.next() }
-                    .keyboardShortcut(.rightArrow, modifiers: .command)
-                Button("Предыдущий трек") { model.player.previous() }
-                    .keyboardShortcut(.leftArrow, modifiers: .command)
-                Divider()
-                Button("Перемешать") { model.player.toggleShuffle() }
-                    .keyboardShortcut("s", modifiers: [.command, .option])
-                Button("Повтор") { model.player.cycleRepeat() }
-                    .keyboardShortcut("r", modifiers: [.command, .option])
-                Divider()
-                Button("Открыть плеер") { withAnimation(.spring(duration: 0.45)) { model.showNowPlaying.toggle() } }
-                    .keyboardShortcut("l", modifiers: .command)
-                    .disabled(model.player.current == nil)
-            }
+        .commands { PlaybackCommands(model: model) }
+
+        Settings {
+            themed(SettingsView())
+        }
+
+        MenuBarExtra("YM Liquid", systemImage: "music.note", isInserted: $settings.showMenuBarPlayer) {
+            themed(MiniPlayerView())
+        }
+        .menuBarExtraStyle(.window)
+    }
+
+    private func themed<V: View>(_ view: V) -> some View {
+        view
+            .environment(model)
+            .environment(model.player)
+            .environment(model.settings)
+            .tint(model.settings.accentColor(cover: model.player.coverColor))
+            .fontDesign(model.settings.fontStyle.design)
+            .preferredColorScheme(model.settings.theme.scheme)
+    }
+}
+
+struct PlaybackCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandMenu("Воспроизведение") {
+            Button(model.player.isPlaying ? "Пауза" : "Играть") { model.player.togglePlay() }
+                .keyboardShortcut("p", modifiers: .command)
+            Button("Следующий трек") { model.player.next() }
+                .keyboardShortcut(.rightArrow, modifiers: .command)
+            Button("Предыдущий трек") { model.player.previous() }
+                .keyboardShortcut(.leftArrow, modifiers: .command)
+            Button("Вперёд на 15 с") { model.player.skip(by: 15) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            Button("Назад на 15 с") { model.player.skip(by: -15) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            Divider()
+            Button("Громче") { model.player.volume = min(1, model.player.volume + 0.1) }
+                .keyboardShortcut(.upArrow, modifiers: .command)
+            Button("Тише") { model.player.volume = max(0, model.player.volume - 0.1) }
+                .keyboardShortcut(.downArrow, modifiers: .command)
+            Divider()
+            Button("Перемешать") { model.player.toggleShuffle() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+            Button("Повтор") { model.player.cycleRepeat() }
+                .keyboardShortcut("r", modifiers: [.command, .option])
+            Divider()
+            Button("Открыть плеер") { withAnimation(.spring(duration: 0.45)) { model.showNowPlaying.toggle() } }
+                .keyboardShortcut("l", modifiers: .command)
+                .disabled(model.player.current == nil)
+            Button("Очередь") { withAnimation { model.showQueue.toggle() } }
+                .keyboardShortcut("u", modifiers: [.command, .option])
         }
     }
 }

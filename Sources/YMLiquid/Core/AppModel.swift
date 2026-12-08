@@ -1,11 +1,38 @@
 import SwiftUI
 
 enum Route: Hashable {
+    case home
     case wave
-    case likes
+    case songs
+    case albums
+    case artists
     case search
     case playlist(uid: Int, kind: Int)
     case album(id: String)
+    case artist(id: String)
+
+    /// Only top-level sidebar sections are remembered between launches.
+    var storageKey: String? {
+        switch self {
+        case .home: "home"; case .wave: "wave"; case .songs: "songs"; case .albums: "albums"; case .artists: "artists"
+        case .playlist(let uid, let kind): "playlist:\(uid):\(kind)"
+        default: nil
+        }
+    }
+
+    init?(storageKey: String) {
+        switch storageKey {
+        case "home": self = .home
+        case "wave": self = .wave
+        case "songs": self = .songs
+        case "albums": self = .albums
+        case "artists": self = .artists
+        default:
+            let p = storageKey.split(separator: ":")
+            guard p.count == 3, p[0] == "playlist", let u = Int(p[1]), let k = Int(p[2]) else { return nil }
+            self = .playlist(uid: u, kind: k)
+        }
+    }
 }
 
 @MainActor
@@ -19,18 +46,41 @@ final class AppModel {
     private(set) var playlists: [Playlist] = []
     private(set) var likedRefs: [String] = []
     private(set) var likedIDs: Set<String> = []
+    private(set) var likedAlbums: [Album] = []
+    private(set) var likedArtists: [Artist] = []
+    private(set) var recentLiked: [Track] = []
     var authError: String?
-    var selection: Route? = .wave
+    var selection: Route? {
+        didSet {
+            path = []
+            if let key = selection?.storageKey { settings.lastRoute = key }
+        }
+    }
+    var path: [Route] = []
+    var searchQuery = "" {
+        didSet { if !searchQuery.isEmpty && selection != .search { selection = .search } }
+    }
     var showNowPlaying = false
+    var showQueue = false
 
-    let player = Player()
+    let settings: AppSettings
+    let player: Player
 
     init() {
+        let settings = AppSettings()
+        self.settings = settings
+        self.player = Player(settings: settings)
+        self.selection = settings.startRoute
         if let token = Keychain.load() {
             Task { await signIn(token: token, persist: false) }
         } else {
             phase = .signedOut
         }
+    }
+
+    func open(_ route: Route) {
+        showNowPlaying = false
+        path.append(route)
     }
 
     // MARK: - Auth
@@ -63,7 +113,10 @@ final class AppModel {
         playlists = []
         likedRefs = []
         likedIDs = []
-        selection = .wave
+        likedAlbums = []
+        likedArtists = []
+        recentLiked = []
+        selection = .home
         phase = .signedOut
     }
 
@@ -73,11 +126,16 @@ final class AppModel {
         guard let api, let uid = account?.uid else { return }
         async let pl = api.playlists(uid: uid)
         async let likes = api.likedTrackRefs(uid: uid)
+        async let albums = api.likedAlbums(uid: uid)
+        async let artists = api.likedArtists(uid: uid)
         if let pl = try? await pl { playlists = pl }
         if let likes = try? await likes {
             likedRefs = likes
             likedIDs = Set(likes.map { String($0.split(separator: ":").first ?? "") })
+            recentLiked = (try? await api.tracks(ids: Array(likes.prefix(24)))) ?? []
         }
+        if let albums = try? await albums { likedAlbums = albums }
+        if let artists = try? await artists { likedArtists = artists }
     }
 
     func isLiked(_ track: Track) -> Bool { likedIDs.contains(track.id) }
@@ -88,9 +146,11 @@ final class AppModel {
         if newValue {
             likedIDs.insert(track.id)
             likedRefs.insert(track.albums.first.map { "\(track.id):\($0.id)" } ?? track.id, at: 0)
+            recentLiked.insert(track, at: 0)
         } else {
             likedIDs.remove(track.id)
             likedRefs.removeAll { $0 == track.id || $0.hasPrefix("\(track.id):") }
+            recentLiked.removeAll { $0 == track }
         }
         Task {
             do { try await api.setLiked(newValue, trackID: track.id, uid: uid) }

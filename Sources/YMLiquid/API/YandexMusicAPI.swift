@@ -115,6 +115,35 @@ final class YandexMusicAPI: Sendable {
         let _: Ignored = try await post("/users/\(uid)/likes/tracks/\(action)", form: ["track-ids": trackID])
     }
 
+    func likedAlbums(uid: Int) async throws -> [Album] {
+        struct Item: Decodable { let album: Album? }
+        let r: Lossy<Item> = try await get("/users/\(uid)/likes/albums", query: ["rich": "true"])
+        return r.items.compactMap(\.album)
+    }
+
+    func likedArtists(uid: Int) async throws -> [Artist] {
+        let r: Lossy<Artist> = try await get("/users/\(uid)/likes/artists", query: ["with-timestamps": "false"])
+        return r.items
+    }
+
+    struct ArtistInfo: Decodable {
+        let artist: Artist
+        let popularTracks: [Track]
+        let albums: [Album]
+
+        enum CodingKeys: String, CodingKey { case artist, popularTracks, albums }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            artist = try c.decode(Artist.self, forKey: .artist)
+            popularTracks = (try? c.decodeIfPresent(Lossy<Track>.self, forKey: .popularTracks))?.items ?? []
+            albums = (try? c.decodeIfPresent(Lossy<Album>.self, forKey: .albums))?.items ?? []
+        }
+    }
+
+    func artist(id: String) async throws -> ArtistInfo {
+        try await get("/artists/\(id)/brief-info")
+    }
+
     func playlists(uid: Int) async throws -> [Playlist] {
         let r: Lossy<Playlist> = try await get("/users/\(uid)/playlists/list")
         return r.items
@@ -162,10 +191,14 @@ final class YandexMusicAPI: Sendable {
         let downloadInfoUrl: String
     }
 
-    func streamURL(trackID: String) async throws -> URL {
+    func streamURL(trackID: String, highQuality: Bool = true) async throws -> URL {
         let infos: [DownloadInfo] = try await get("/tracks/\(trackID)/download-info")
         let mp3 = infos.filter { $0.codec == "mp3" }
-        guard let best = (mp3.isEmpty ? infos : mp3).max(by: { $0.bitrateInKbps < $1.bitrateInKbps }),
+        let pool = mp3.isEmpty ? infos : mp3
+        let pick = highQuality
+            ? pool.max(by: { $0.bitrateInKbps < $1.bitrateInKbps })
+            : pool.min(by: { $0.bitrateInKbps < $1.bitrateInKbps })
+        guard let best = pick,
               let infoURL = URL(string: best.downloadInfoUrl) else { throw YMError.noDownloadInfo }
 
         var req = URLRequest(url: infoURL)
