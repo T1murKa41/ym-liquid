@@ -89,6 +89,77 @@ final class YandexMusicAPI: Sendable {
         try await send(makeRequest(path, form: form))
     }
 
+    private func postJSON(_ path: String, query: [String: String] = [:], body: [String: Any]) async throws {
+        var req = makeRequest(path, query: query)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let _: Ignored = try await send(req)
+    }
+
+    // MARK: - Dislikes
+
+    func dislike(trackID: String, uid: Int) async throws {
+        let _: Ignored = try await post("/users/\(uid)/dislikes/tracks/add-multiple", form: ["track-ids": trackID])
+    }
+
+    // MARK: - Playlist management
+
+    func createPlaylist(uid: Int, title: String, isPublic: Bool = false) async throws -> Playlist {
+        try await post("/users/\(uid)/playlists/create", form: ["title": title, "visibility": isPublic ? "public" : "private"])
+    }
+
+    func renamePlaylist(uid: Int, kind: Int, title: String) async throws {
+        let _: Ignored = try await post("/users/\(uid)/playlists/\(kind)/name", form: ["value": title])
+    }
+
+    func deletePlaylist(uid: Int, kind: Int) async throws {
+        var req = makeRequest("/users/\(uid)/playlists/\(kind)/delete", form: [:])
+        req.httpBody = nil
+        let _: Ignored = try await send(req)
+    }
+
+    /// Applies a diff (insert / delete operations) to a playlist. Returns the updated playlist.
+    @discardableResult
+    func changePlaylist(uid: Int, kind: Int, revision: Int, diff: [[String: Any]]) async throws -> Playlist {
+        let data = try JSONSerialization.data(withJSONObject: diff)
+        return try await post("/users/\(uid)/playlists/\(kind)/change-relative", form: [
+            "kind": String(kind), "revision": String(revision), "diff": String(decoding: data, as: UTF8.self),
+        ])
+    }
+
+    static func trackRef(_ track: Track) -> [String: String] {
+        var ref = ["id": track.id]
+        if let album = track.albums.first?.id { ref["albumId"] = album }
+        return ref
+    }
+
+    // MARK: - Wave settings & feedback
+
+    /// mood: all|active|fun|calm|sad, diversity: default|favorite|popular|discover, language: any|russian|not-russian|without-words
+    func setWaveSettings(station: String, mood: String, diversity: String, language: String) async throws {
+        try await postJSON("/rotor/station/\(station)/settings3", body: [
+            "moodEnergy": mood, "diversity": diversity, "language": language, "type": "rotor",
+        ])
+    }
+
+    enum WaveFeedback: String { case radioStarted, trackStarted, trackFinished, skip }
+
+    func sendWaveFeedback(_ type: WaveFeedback, station: String, batchID: String?, track: Track? = nil, played: Double = 0) async {
+        var body: [String: Any] = [
+            "type": type.rawValue,
+            "timestamp": ISO8601DateFormatter().string(from: Date()),
+            "from": "desktop_win-home-playlist_of_the_day-playlist-default",
+        ]
+        if let track {
+            body["trackId"] = track.albums.first.map { "\(track.id):\($0.id)" } ?? track.id
+            body["totalPlayedSeconds"] = played
+        }
+        var query: [String: String] = [:]
+        if let batchID { query["batch-id"] = batchID }
+        try? await postJSON("/rotor/station/\(station)/feedback", query: query, body: body)
+    }
+
     // MARK: - Account
 
     private struct StatusResult: Decodable { let account: Account }
@@ -181,13 +252,31 @@ final class YandexMusicAPI: Sendable {
     private struct RotorResult: Decodable {
         struct Item: Decodable { let track: Track? }
         let sequence: Lossy<Item>
+        let batchId: String?
     }
 
-    func waveTracks(after lastTrackID: String? = nil, station: String = "user:onyourwave") async throws -> [Track] {
+    struct WaveBatch {
+        let tracks: [Track]
+        let batchID: String?
+    }
+
+    func waveBatch(after lastTrackID: String? = nil, station: String = "user:onyourwave") async throws -> WaveBatch {
         var q = ["settings2": "true"]
         if let lastTrackID { q["queue"] = lastTrackID }
         let r: RotorResult = try await get("/rotor/station/\(station)/tracks", query: q)
-        return r.sequence.items.compactMap(\.track)
+        return WaveBatch(tracks: r.sequence.items.compactMap(\.track), batchID: r.batchId)
+    }
+
+    func waveTracks(after lastTrackID: String? = nil, station: String = "user:onyourwave") async throws -> [Track] {
+        try await waveBatch(after: lastTrackID, station: station).tracks
+    }
+
+    /// Plain authorised GET for downloading audio files.
+    func download(_ url: URL) async throws -> URL {
+        let (tmp, resp) = try await session.download(from: url)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw YMError.http(code, nil) }
+        return tmp
     }
 
     // MARK: - Lyrics

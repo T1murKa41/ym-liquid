@@ -46,13 +46,20 @@ enum Cover {
     }
 }
 
-struct Artist: Decodable, Identifiable, Hashable {
+struct Artist: Codable, Identifiable, Hashable {
     let id: String
     let name: String
     let coverUri: String?
 
-    private struct CoverObj: Decodable { let uri: String? }
+    private struct CoverObj: Codable { let uri: String? }
     enum CodingKeys: String, CodingKey { case id, name, cover }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(coverUri.map { CoverObj(uri: $0) }, forKey: .cover)
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -62,7 +69,7 @@ struct Artist: Decodable, Identifiable, Hashable {
     }
 }
 
-struct Album: Decodable, Identifiable, Hashable {
+struct Album: Codable, Identifiable, Hashable {
     let id: String
     let title: String
     let coverUri: String?
@@ -84,6 +91,16 @@ struct Album: Decodable, Identifiable, Hashable {
         volumes = (try? c.decodeIfPresent([Lossy<Track>].self, forKey: .volumes))?.map(\.items)
     }
 
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encodeIfPresent(coverUri, forKey: .coverUri)
+        try c.encodeIfPresent(year, forKey: .year)
+        try c.encode(artists, forKey: .artists)
+        try c.encodeIfPresent(trackCount, forKey: .trackCount)
+    }
+
     static func == (a: Album, b: Album) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 
@@ -91,7 +108,7 @@ struct Album: Decodable, Identifiable, Hashable {
     func coverURL(_ size: Int) -> URL? { Cover.url(coverUri, size: size) }
 }
 
-struct Track: Decodable, Identifiable, Hashable {
+struct Track: Codable, Identifiable, Hashable {
     let id: String
     let title: String
     let version: String?
@@ -115,6 +132,18 @@ struct Track: Decodable, Identifiable, Hashable {
         available = (try? c.decodeIfPresent(Bool.self, forKey: .available)) ?? true
     }
 
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encodeIfPresent(version, forKey: .version)
+        try c.encode(artists, forKey: .artists)
+        try c.encode(albums, forKey: .albums)
+        try c.encodeIfPresent(durationMs, forKey: .durationMs)
+        try c.encodeIfPresent(coverUri, forKey: .coverUri)
+        try c.encode(available, forKey: .available)
+    }
+
     static func == (a: Track, b: Track) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 
@@ -135,6 +164,7 @@ struct Playlist: Decodable, Identifiable, Hashable {
     let kind: Int
     let title: String
     let trackCount: Int?
+    let revision: Int?
     let ownerName: String?
     let coverUri: String?
     let tracks: [PlaylistTrack]?
@@ -157,7 +187,7 @@ struct Playlist: Decodable, Identifiable, Hashable {
 
     private struct CoverObj: Decodable { let uri: String?; let itemsUri: [String]? }
     private struct Owner: Decodable { let name: String?; let login: String? }
-    enum CodingKeys: String, CodingKey { case uid, kind, title, trackCount, cover, ogImage, owner, tracks }
+    enum CodingKeys: String, CodingKey { case uid, kind, title, trackCount, revision, cover, ogImage, owner, tracks }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -165,6 +195,7 @@ struct Playlist: Decodable, Identifiable, Hashable {
         kind = try c.decode(Int.self, forKey: .kind)
         title = (try? c.decode(String.self, forKey: .title)) ?? "Плейлист"
         trackCount = try? c.decodeIfPresent(Int.self, forKey: .trackCount)
+        revision = try? c.decodeIfPresent(Int.self, forKey: .revision)
         let owner = try? c.decodeIfPresent(Owner.self, forKey: .owner)
         ownerName = owner?.name ?? owner?.login
         let cover = try? c.decodeIfPresent(CoverObj.self, forKey: .cover)

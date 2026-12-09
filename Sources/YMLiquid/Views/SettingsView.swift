@@ -92,6 +92,7 @@ private struct AppearanceSettings: View {
                     ForEach(GlassVariant.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                Toggle("Фон «дышит» в такт музыке", isOn: $s.reactiveBackground)
                 Toggle("Подкрашивать стекло цветом обложки", isOn: $s.tintGlass)
                 if s.tintGlass {
                     LabeledContent("Сила оттенка") { Slider(value: $s.glassTintAmount, in: 0.05...0.7) }
@@ -206,6 +207,7 @@ private struct SidebarSettings: View {
                 Toggle("Исполнители", isOn: $s.sidebarArtists)
                 Toggle("Альбомы", isOn: $s.sidebarAlbums)
                 Toggle("Песни", isOn: $s.sidebarSongs)
+                Toggle("Загруженное", isOn: $s.sidebarDownloads)
                 Toggle("Плейлисты", isOn: $s.sidebarPlaylists)
                 Toggle("Обложки плейлистов", isOn: $s.sidebarPlaylistCovers).disabled(!s.sidebarPlaylists)
             }
@@ -236,6 +238,9 @@ private struct PlaybackSettings: View {
                 LabeledContent("Плавная пауза: \(s.fadeDuration == 0 ? "выкл." : String(format: "%.1f с", s.fadeDuration))") {
                     Slider(value: $s.fadeDuration, in: 0...2, step: 0.1)
                 }
+                LabeledContent("Кроссфейд: \(s.crossfade == 0 ? "выкл." : "\(Int(s.crossfade)) с")") {
+                    Slider(value: $s.crossfade, in: 0...12, step: 1)
+                }
                 LabeledContent("Скорость: \(p.rate.formatted())×") {
                     Slider(value: $p.rate, in: 0.5...2, step: 0.25)
                 }
@@ -243,6 +248,13 @@ private struct PlaybackSettings: View {
             Section("Очередь") {
                 Toggle("Продолжать «Моей волной», когда список закончится", isOn: $s.continueWithWave)
             }
+            Section("Моя волна") {
+                Picker("Занятие", selection: $s.waveActivity) { ForEach(WaveActivity.allCases) { Text($0.title).tag($0) } }
+                Picker("Характер", selection: $s.waveDiversity) { ForEach(WaveDiversity.allCases) { Text($0.title).tag($0) } }
+                Picker("Настроение", selection: $s.waveMood) { ForEach(WaveMood.allCases) { Text($0.title).tag($0) } }
+                Picker("Язык", selection: $s.waveLanguage) { ForEach(WaveLanguage.allCases) { Text($0.title).tag($0) } }
+            }
+            DownloadsSection()
             Section("Таймер сна") {
                 HStack {
                     ForEach([15, 30, 60], id: \.self) { m in
@@ -291,6 +303,27 @@ private struct AccountSettings: View {
         .formStyle(.grouped)
         .confirmationDialog("Сбросить все настройки?", isPresented: $confirmReset) {
             Button("Сбросить", role: .destructive) { settings.resetAll() }
+        }
+    }
+}
+
+private struct DownloadsSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirm = false
+
+    var body: some View {
+        let dl = model.downloads
+        Section("Загрузки") {
+            LabeledContent("Скачано", value: "\(dl.tracks.count) треков · \(ByteCountFormatter.string(fromByteCount: dl.totalBytes, countStyle: .file))")
+            HStack {
+                Button("Показать в Finder") { NSWorkspace.shared.activateFileViewerSelecting([dl.folder]) }
+                Spacer()
+                Button("Удалить все загрузки", role: .destructive) { confirm = true }.disabled(dl.tracks.isEmpty)
+            }
+            Text("Качество загрузок совпадает с качеством звука выше").font(.caption).foregroundStyle(.secondary)
+        }
+        .confirmationDialog("Удалить все скачанные треки?", isPresented: $confirm) {
+            Button("Удалить", role: .destructive) { dl.removeAll() }
         }
     }
 }

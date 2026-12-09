@@ -16,19 +16,20 @@ final class Player {
     private(set) var isShuffled = false
     private(set) var coverColor: Color?
     private(set) var sleepTimerEnd: Date?
+    private(set) var waveStation = "user:onyourwave"
     var currentTime: Double = 0
     var repeatMode: RepeatMode = .off
     var lastError: String?
     var volume: Double = UserDefaults.standard.object(forKey: "volume") as? Double ?? 0.8 {
         didSet {
             fadeTask?.cancel()
-            av.volume = Float(volume)
+            if !crossfading { av.volume = Float(volume) }
             UserDefaults.standard.set(volume, forKey: "volume")
         }
     }
     var rate: Double = UserDefaults.standard.object(forKey: "rate") as? Double ?? 1 {
         didSet {
-            av.defaultRate = Float(rate)
+            players.forEach { $0.defaultRate = Float(rate) }
             if isPlaying { av.rate = Float(rate) }
             UserDefaults.standard.set(rate, forKey: "rate")
         }
@@ -49,43 +50,63 @@ final class Player {
     }
 
     @ObservationIgnored var api: YandexMusicAPI?
+    @ObservationIgnored var downloads: DownloadManager?
     @ObservationIgnored let settings: AppSettings
-    @ObservationIgnored private let av = AVPlayer()
-    @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
+
+    // Two players so tracks can crossfade.
+    @ObservationIgnored private let players = [AVPlayer(), AVPlayer()]
+    @ObservationIgnored private var active = 0
+    private var av: AVPlayer { players[active] }
+
+    @ObservationIgnored private var observers: [Any] = []
+    @ObservationIgnored private var statusObservations: [NSKeyValueObservation] = []
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var fadeTask: Task<Void, Never>?
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private var crossfadeTask: Task<Void, Never>?
+    @ObservationIgnored private var crossfading = false
     @ObservationIgnored private var isFetchingWave = false
+    @ObservationIgnored private var waveBatchID: String?
     @ObservationIgnored private var originalOrder: [Track] = []
     @ObservationIgnored var isScrubbing = false
 
     init(settings: AppSettings) {
         self.settings = settings
-        av.volume = Float(volume)
-        av.defaultRate = Float(rate)
-        av.automaticallyWaitsToMinimizeStalling = true
+        for p in players {
+            p.volume = Float(volume)
+            p.defaultRate = Float(rate)
+            p.automaticallyWaitsToMinimizeStalling = true
 
-        timeObserver = av.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
+            observers.append(p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak p] time in
+                MainActor.assumeIsolated {
+                    guard let self, let p, p === self.av, !self.isScrubbing else { return }
+                    self.currentTime = time.seconds
+                    if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
+                    self.checkCrossfade()
+                }
+            })
+            statusObservations.append(p.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+                Task { @MainActor in
+                    guard let self, player === self.av else { return }
+                    self.syncStatus()
+                }
+            })
+        }
+        NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
+            let item = note.object as? AVPlayerItem
             MainActor.assumeIsolated {
-                guard let self, !self.isScrubbing else { return }
-                self.currentTime = time.seconds
-                if let d = self.av.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
+                guard let self, let item, item === self.av.currentItem else { return }
+                self.trackEnded()
             }
-        }
-        statusObservation = av.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let status = player.timeControlStatus
-            Task { @MainActor in
-                guard let self else { return }
-                self.isPlaying = status != .paused
-                self.isBuffering = status == .waitingToPlayAtSpecifiedRate
-                self.updateNowPlayingPlayback()
-            }
-        }
-        NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trackEnded() }
         }
         setupRemoteCommands()
+    }
+
+    private func syncStatus() {
+        isPlaying = av.timeControlStatus != .paused
+        isBuffering = av.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        if !isPlaying { LevelMeter.shared.reset() }
+        updateNowPlayingPlayback()
     }
 
     // MARK: - Queue
@@ -155,6 +176,41 @@ final class Player {
         repeatMode = switch repeatMode { case .off: .all; case .all: .one; case .one: .off }
     }
 
+    // MARK: - My Wave
+
+    func startWave(station: String) async throws {
+        guard let api else { return }
+        let batch = try await api.waveBatch(station: station)
+        guard !batch.tracks.isEmpty else { throw YMError.http(204, "Волна пока пустая — попробуйте позже") }
+        waveStation = station
+        waveBatchID = batch.batchID
+        waveFeedback(.radioStarted, track: nil)
+        play(batch.tracks, wave: true)
+    }
+
+    /// Re-requests upcoming wave tracks after the user changed wave settings; the current track keeps playing.
+    func retuneWave(station: String) async {
+        guard isWave, let api, let cur = current, let index else { return }
+        guard let batch = try? await api.waveBatch(after: cur.id, station: station) else { return }
+        waveStation = station
+        waveBatchID = batch.batchID
+        queue = Array(queue[...index]) + batch.tracks.filter { $0.available && $0 != cur }
+        originalOrder = queue
+    }
+
+    /// Skip that also tells the wave the track was not liked.
+    func skipDisliked() {
+        guard let cur = current else { return }
+        waveFeedback(.skip, track: cur, played: currentTime)
+        advance()
+    }
+
+    private func waveFeedback(_ type: YandexMusicAPI.WaveFeedback, track: Track?, played: Double = 0) {
+        guard let api, isWave || type == .radioStarted else { return }
+        let station = waveStation, batch = waveBatchID
+        Task.detached { await api.sendWaveFeedback(type, station: station, batchID: batch, track: track, played: played) }
+    }
+
     // MARK: - Transport
 
     func togglePlay() {
@@ -163,14 +219,24 @@ final class Player {
         fade(toPlaying: !isPlaying)
     }
 
+    /// Manual "next" — counts as a skip for the wave.
     func next() {
+        if let cur = current { waveFeedback(.skip, track: cur, played: currentTime) }
+        advance()
+    }
+
+    private func advance() {
         guard let index else { return }
         if index + 1 < queue.count {
             self.index = index + 1
             loadCurrent()
-        } else if isWave || (settings.continueWithWave && repeatMode == .off) {
-            isWave = true
+        } else if isWave || (settings.continueWithWave && repeatMode == .off && api != nil) {
             Task {
+                if !isWave {
+                    // Continue the finished list with My Wave.
+                    isWave = true
+                    waveStation = settings.waveActivity.station
+                }
                 await fetchMoreWave()
                 if index + 1 < queue.count { self.index = index + 1; loadCurrent() }
             }
@@ -205,7 +271,9 @@ final class Player {
 
     func stop() {
         loadTask?.cancel()
-        av.replaceCurrentItem(with: nil)
+        crossfadeTask?.cancel()
+        crossfading = false
+        players.forEach { $0.pause(); $0.replaceCurrentItem(with: nil) }
         queue = []
         index = nil
         isWave = false
@@ -221,13 +289,125 @@ final class Player {
     func setSleepTimer(minutes: Int?) {
         sleepTask?.cancel()
         guard let minutes else { sleepTimerEnd = nil; return }
-        let end = Date().addingTimeInterval(Double(minutes) * 60)
-        sleepTimerEnd = end
+        sleepTimerEnd = Date().addingTimeInterval(Double(minutes) * 60)
         sleepTask = Task {
-            try? await Task.sleep(until: .now + .seconds(Double(minutes) * 60), clock: .continuous)
+            try? await Task.sleep(for: .seconds(Double(minutes) * 60))
             guard !Task.isCancelled else { return }
             if isPlaying { fade(toPlaying: false, duration: 3) }
             sleepTimerEnd = nil
+        }
+    }
+
+    // MARK: - Loading
+
+    private func makeItem(for track: Track) async throws -> AVPlayerItem {
+        if let local = downloads?.localURL(for: track.id) { return AVPlayerItem(url: local) }
+        guard let api else { throw YMError.noDownloadInfo }
+        let url = try await api.streamURL(trackID: track.id, highQuality: settings.highQuality)
+        return AVPlayerItem(url: url)
+    }
+
+    private func attachTap(_ item: AVPlayerItem) {
+        guard settings.reactiveBackground else { return }
+        Task {
+            if let mix = await AudioTap.mix(for: item) { item.audioMix = mix }
+        }
+    }
+
+    private func loadCurrent() {
+        guard let track = current else { return }
+        loadTask?.cancel()
+        fadeTask?.cancel()
+        crossfadeTask?.cancel()
+        crossfading = false
+        let other = players[1 - active]
+        other.pause()
+        other.replaceCurrentItem(with: nil)
+        av.pause()
+        av.volume = Float(volume)
+        lastError = nil
+        currentTime = 0
+        duration = track.duration
+        isBuffering = true
+        updateNowPlayingInfo()
+        updateCoverColor(for: track)
+
+        loadTask = Task {
+            do {
+                let item = try await makeItem(for: track)
+                try Task.checkCancellation()
+                av.replaceCurrentItem(with: item)
+                av.play()
+                attachTap(item)
+                waveFeedback(.trackStarted, track: track)
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                lastError = downloads?.localURL(for: track.id) == nil && api == nil
+                    ? "Трек не скачан, а сети нет"
+                    : error.localizedDescription
+                isBuffering = false
+            }
+            if isWave, let index, index >= queue.count - 2 { await fetchMoreWave() }
+        }
+    }
+
+    // MARK: - Crossfade
+
+    private func nextIndexForCrossfade() -> Int? {
+        guard let index else { return nil }
+        if index + 1 < queue.count { return index + 1 }
+        if repeatMode == .all && !isWave && !queue.isEmpty { return 0 }
+        return nil
+    }
+
+    private func checkCrossfade() {
+        let d = settings.crossfade
+        guard d > 0, !crossfading, isPlaying, repeatMode != .one,
+              duration > d * 2 + 2, duration - currentTime <= d,
+              let next = nextIndexForCrossfade() else { return }
+        startCrossfade(to: next, seconds: d)
+    }
+
+    private func startCrossfade(to next: Int, seconds d: Double) {
+        crossfading = true
+        let old = av
+        let oldTrack = current
+        let playedOld = currentTime
+        let track = queue[next]
+        let freshIndex = 1 - active
+        let fresh = players[freshIndex]
+
+        crossfadeTask = Task {
+            guard let item = try? await makeItem(for: track), !Task.isCancelled else { crossfading = false; return }
+            if let oldTrack { waveFeedback(.trackFinished, track: oldTrack, played: playedOld) }
+            fresh.replaceCurrentItem(with: item)
+            fresh.volume = 0
+            fresh.play()
+            active = freshIndex
+            index = next
+            currentTime = 0
+            duration = track.duration
+            updateNowPlayingInfo()
+            updateCoverColor(for: track)
+            attachTap(item)
+            waveFeedback(.trackStarted, track: track)
+            syncStatus()
+
+            let target = Float(volume)
+            let steps = max(10, Int(d * 20))
+            for i in 1...steps {
+                try? await Task.sleep(for: .seconds(d / Double(steps)))
+                if Task.isCancelled { break }
+                let p = Float(i) / Float(steps)
+                old.volume = target * (1 - p)
+                fresh.volume = target * p
+            }
+            old.pause()
+            old.replaceCurrentItem(with: nil)
+            fresh.volume = Float(volume)
+            crossfading = false
+            if isWave, let index, index >= queue.count - 2 { await fetchMoreWave() }
         }
     }
 
@@ -244,54 +424,27 @@ final class Player {
         }
         if playing { av.volume = 0; av.play() }
         let start = av.volume
+        let player = av
         fadeTask = Task {
             let steps = 20
             for i in 1...steps {
                 try? await Task.sleep(for: .seconds(d / Double(steps)))
                 if Task.isCancelled { return }
                 let p = Float(i) / Float(steps)
-                av.volume = playing ? target * p : start * (1 - p)
+                player.volume = playing ? target * p : start * (1 - p)
             }
-            if !playing { av.pause(); av.volume = target }
+            if !playing { player.pause(); player.volume = target }
         }
     }
 
     private func trackEnded() {
+        guard !crossfading else { return }
         if repeatMode == .one {
             seek(to: 0)
             av.play()
         } else {
-            next()
-        }
-    }
-
-    private func loadCurrent() {
-        guard let track = current, let api else { return }
-        loadTask?.cancel()
-        fadeTask?.cancel()
-        av.pause()
-        av.volume = Float(volume)
-        lastError = nil
-        currentTime = 0
-        duration = track.duration
-        isBuffering = true
-        updateNowPlayingInfo()
-        updateCoverColor(for: track)
-
-        let hq = settings.highQuality
-        loadTask = Task {
-            do {
-                let url = try await api.streamURL(trackID: track.id, highQuality: hq)
-                try Task.checkCancellation()
-                av.replaceCurrentItem(with: AVPlayerItem(url: url))
-                av.play()
-            } catch is CancellationError {
-            } catch {
-                guard !Task.isCancelled else { return }
-                lastError = error.localizedDescription
-                isBuffering = false
-            }
-            if isWave, let index, index >= queue.count - 2 { await fetchMoreWave() }
+            if let cur = current { waveFeedback(.trackFinished, track: cur, played: duration) }
+            advance()
         }
     }
 
@@ -307,8 +460,9 @@ final class Player {
         guard isWave, !isFetchingWave, let api else { return }
         isFetchingWave = true
         defer { isFetchingWave = false }
-        guard let more = try? await api.waveTracks(after: queue.last?.id) else { return }
-        let fresh = more.filter { t in t.available && !queue.contains(t) }
+        guard let batch = try? await api.waveBatch(after: queue.last?.id, station: waveStation) else { return }
+        waveBatchID = batch.batchID
+        let fresh = batch.tracks.filter { t in t.available && !queue.contains(t) }
         queue.append(contentsOf: fresh)
         originalOrder.append(contentsOf: fresh)
     }

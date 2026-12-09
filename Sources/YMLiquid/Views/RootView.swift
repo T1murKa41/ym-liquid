@@ -76,6 +76,11 @@ struct MainView: View {
                 }
             }
 
+            if model.isOffline {
+                VStack { OfflineBanner().padding(.top, 60); Spacer() }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             if model.showNowPlaying {
                 NowPlayingView()
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -92,6 +97,7 @@ struct MainView: View {
         case .songs: SongsView()
         case .albums: AlbumsView()
         case .artists: ArtistsView()
+        case .downloads: DownloadsView()
         case .search: SearchView()
         case .playlist(let uid, let kind): PlaylistView(uid: uid, kind: kind)
         case .album(let id): AlbumView(id: id)
@@ -104,6 +110,9 @@ struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
     @Environment(\.openSettings) private var openSettings
+    @State private var creating = false
+    @State private var renameTarget: Playlist?
+    @State private var deleteTarget: Playlist?
 
     var body: some View {
         @Bindable var model = model
@@ -114,15 +123,27 @@ struct Sidebar: View {
                     if settings.sidebarWave { Label("Моя волна", systemImage: "dot.radiowaves.left.and.right").tag(Route.wave) }
                 }
             }
-            if settings.sidebarArtists || settings.sidebarAlbums || settings.sidebarSongs {
+            if settings.sidebarArtists || settings.sidebarAlbums || settings.sidebarSongs || settings.sidebarDownloads {
                 Section("Медиатека") {
                     if settings.sidebarArtists { Label("Исполнители", systemImage: "music.mic").tag(Route.artists) }
                     if settings.sidebarAlbums { Label("Альбомы", systemImage: "square.stack").tag(Route.albums) }
                     if settings.sidebarSongs { Label("Песни", systemImage: "music.note").tag(Route.songs) }
+                    if settings.sidebarDownloads {
+                        Label {
+                            HStack {
+                                Text("Загруженное")
+                                if model.downloads.activeCount > 0 {
+                                    Spacer()
+                                    ProgressView().controlSize(.mini)
+                                }
+                            }
+                        } icon: { Image(systemName: "arrow.down.circle") }
+                        .tag(Route.downloads)
+                    }
                 }
             }
-            if settings.sidebarPlaylists && !model.playlists.isEmpty {
-                Section("Плейлисты") {
+            if settings.sidebarPlaylists && model.account != nil {
+                Section {
                     ForEach(model.playlists) { p in
                         Label {
                             Text(p.title).lineLimit(1)
@@ -134,11 +155,48 @@ struct Sidebar: View {
                             }
                         }
                         .tag(Route.playlist(uid: p.uid, kind: p.kind))
+                        .contextMenu {
+                            if p.uid == model.account?.uid {
+                                Button("Переименовать…") { renameTarget = p }
+                                Button("Удалить…", role: .destructive) { deleteTarget = p }
+                            }
+                            Button("Скачать плейлист") {
+                                Task {
+                                    if let api = model.api, let (_, t) = try? await api.playlist(uid: p.uid, kind: p.kind) {
+                                        model.downloads.download(t)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    HStack {
+                        Text("Плейлисты")
+                        Spacer()
+                        Button { creating = true } label: { Image(systemName: "plus") }
+                            .buttonStyle(.plain)
+                            .help("Новый плейлист")
                     }
                 }
             }
         }
         .listStyle(.sidebar)
+        .playlistNamePrompt($creating, title: "Новый плейлист") { name in
+            Task {
+                if let p = await model.createPlaylist(title: name) { model.selection = .playlist(uid: p.uid, kind: p.kind) }
+            }
+        }
+        .playlistNamePrompt(Binding(get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }),
+                            title: "Переименовать плейлист", initial: renameTarget?.title ?? "") { name in
+            if let p = renameTarget { Task { await model.renamePlaylist(p, to: name) } }
+        }
+        .confirmationDialog("Удалить плейлист «\(deleteTarget?.title ?? "")»?",
+                            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } })) {
+            Button("Удалить", role: .destructive) { if let p = deleteTarget { Task { await model.deletePlaylist(p) } } }
+        }
+        .alert("Не получилось", isPresented: Binding(get: { model.playlistError != nil }, set: { if !$0 { model.playlistError = nil } })) {
+            Button("OK") {}
+        } message: { Text(model.playlistError ?? "") }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 10) {
                 Image(systemName: "person.crop.circle.fill").font(.title2).foregroundStyle(.secondary)

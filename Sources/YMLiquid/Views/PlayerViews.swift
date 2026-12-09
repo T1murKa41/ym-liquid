@@ -40,10 +40,14 @@ struct TransportControls: View {
     var large = false
     var showModes = true
     @Environment(Player.self) private var player
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: large ? 26 : 16) {
-            if showModes {
+            if showModes && player.isWave, let cur = player.current {
+                // In the wave, like sits here and dislike takes the like's usual spot.
+                LikeButton(track: cur, size: large ? .title : .title3)
+            } else if showModes {
                 Button { player.toggleShuffle() } label: {
                     Image(systemName: "shuffle")
                         .foregroundStyle(player.isShuffled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
@@ -167,7 +171,7 @@ struct LCDView: View {
                 }
                 .overlay(alignment: .trailing) {
                     if settings.showLikeInPlayer && hovering {
-                        LikeButton(track: track, size: .callout).padding(.trailing, 8).padding(.bottom, 6)
+                        LikeSlot(track: track, size: .callout).padding(.trailing, 8).padding(.bottom, 6)
                     }
                 }
             } else {
@@ -252,7 +256,7 @@ struct FloatingPlayerBar: View {
                 .layoutPriority(1)
 
                 HStack(spacing: 14) {
-                    if settings.showLikeInPlayer { LikeButton(track: track, size: .title3) }
+                    if settings.showLikeInPlayer { LikeSlot(track: track, size: .title3) }
                     PlaybackOptionsMenu().buttonStyle(.plain)
                     Button { model.toggleSidePanel(.lyrics) } label: { Image(systemName: "quote.bubble") }
                         .buttonStyle(.plain)
@@ -408,6 +412,7 @@ struct NowPlayingView: View {
                     .overlay { CoverImage(url: url, cornerRadius: 0).scaledToFill() }
                     .blur(radius: 100, opaque: true)
                     .saturation(1.6)
+                    .breathing(1.4)
                     .overlay(Color.black.opacity(0.3))
                     .id(url)
                     .transition(.opacity)
@@ -425,7 +430,7 @@ struct NowPlayingView: View {
                                 Text(track.displayTitle)
                                     .font(.system(size: 26, weight: .bold))
                                     .lineLimit(1)
-                                if settings.showLikeInPlayer { LikeButton(track: track, size: .title2) }
+                                if settings.showLikeInPlayer { LikeSlot(track: track, size: .title2) }
                             }
                             Button {
                                 if let a = track.artists.first { model.open(.artist(id: a.id)) }
@@ -519,7 +524,7 @@ struct MiniPlayerView: View {
                         Text(track.artistNames).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    LikeButton(track: track, size: .title3)
+                    LikeSlot(track: track, size: .title3)
                 }
                 ScrubBar()
                 TransportControls()

@@ -69,9 +69,56 @@ enum FontStyle: String, CaseIterable, Identifiable {
 }
 
 enum StartPage: String, CaseIterable, Identifiable {
-    case home, songs, albums, artists, last
+    case home, songs, albums, artists, downloads, last
     var id: String { rawValue }
-    var title: String { switch self { case .home: "Главная"; case .songs: "Песни"; case .albums: "Альбомы"; case .artists: "Исполнители"; case .last: "Последний открытый раздел" } }
+    var title: String { switch self { case .home: "Главная"; case .songs: "Песни"; case .albums: "Альбомы"; case .artists: "Исполнители"; case .downloads: "Загруженное"; case .last: "Последний открытый раздел" } }
+}
+
+// MARK: - My Wave options
+
+enum WaveActivity: String, CaseIterable, Identifiable {
+    case any, work, workout, run, party, road, sleep, wakeUp
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .any: "Любое занятие"; case .work: "Работаю"; case .workout: "Тренируюсь"; case .run: "Бегаю"
+        case .party: "Вечеринка"; case .road: "В дороге"; case .sleep: "Засыпаю"; case .wakeUp: "Просыпаюсь"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .any: "sparkles"; case .work: "laptopcomputer"; case .workout: "dumbbell"; case .run: "figure.run"
+        case .party: "party.popper"; case .road: "car"; case .sleep: "moon.stars"; case .wakeUp: "sunrise"
+        }
+    }
+    var station: String {
+        switch self {
+        case .any: "user:onyourwave"; case .work: "activity:work-background"; case .workout: "activity:workout"
+        case .run: "activity:run"; case .party: "activity:party"; case .road: "activity:road-trip"
+        case .sleep: "activity:fall-asleep"; case .wakeUp: "activity:wake-up"
+        }
+    }
+}
+
+enum WaveDiversity: String, CaseIterable, Identifiable {
+    case `default`, favorite, discover, popular
+    var id: String { rawValue }
+    var title: String { switch self { case .default: "Любой характер"; case .favorite: "Любимое"; case .discover: "Незнакомое"; case .popular: "Популярное" } }
+    var icon: String { switch self { case .default: "circle.dashed"; case .favorite: "heart"; case .discover: "safari"; case .popular: "flame" } }
+}
+
+enum WaveMood: String, CaseIterable, Identifiable {
+    case all, active, fun, calm, sad
+    var id: String { rawValue }
+    var title: String { switch self { case .all: "Любое настроение"; case .active: "Бодрое"; case .fun: "Весёлое"; case .calm: "Спокойное"; case .sad: "Грустное" } }
+    var icon: String { switch self { case .all: "face.smiling"; case .active: "bolt"; case .fun: "sun.max"; case .calm: "leaf"; case .sad: "cloud.rain" } }
+}
+
+enum WaveLanguage: String, CaseIterable, Identifiable {
+    case any, russian, notRussian = "not-russian", withoutWords = "without-words"
+    var id: String { rawValue }
+    var title: String { switch self { case .any: "Любой язык"; case .russian: "Русский"; case .notRussian: "Иностранный"; case .withoutWords: "Без слов" } }
+    var icon: String { switch self { case .any: "globe"; case .russian: "character.bubble"; case .notRussian: "globe.europe.africa"; case .withoutWords: "music.quarternote.3" } }
 }
 
 // MARK: - Settings store
@@ -133,6 +180,15 @@ final class AppSettings {
     var highQuality = AppSettings.b("hq", true) { didSet { Self.d.set(highQuality, forKey: "hq") } }
     var fadeDuration = AppSettings.n("fade", 0.3) { didSet { Self.d.set(fadeDuration, forKey: "fade") } }
     var continueWithWave = AppSettings.b("continueWave", true) { didSet { Self.d.set(continueWithWave, forKey: "continueWave") } }
+    var crossfade = AppSettings.n("crossfade", 0) { didSet { Self.d.set(crossfade, forKey: "crossfade") } }
+    var reactiveBackground = AppSettings.b("reactiveBg", true) { didSet { Self.d.set(reactiveBackground, forKey: "reactiveBg") } }
+    var sidebarDownloads = AppSettings.b("sbDownloads", true) { didSet { Self.d.set(sidebarDownloads, forKey: "sbDownloads") } }
+
+    // My Wave
+    var waveActivity = AppSettings.e("waveActivity", WaveActivity.any) { didSet { Self.d.set(waveActivity.rawValue, forKey: "waveActivity") } }
+    var waveDiversity = AppSettings.e("waveDiversity", WaveDiversity.default) { didSet { Self.d.set(waveDiversity.rawValue, forKey: "waveDiversity") } }
+    var waveMood = AppSettings.e("waveMood", WaveMood.all) { didSet { Self.d.set(waveMood.rawValue, forKey: "waveMood") } }
+    var waveLanguage = AppSettings.e("waveLanguage", WaveLanguage.any) { didSet { Self.d.set(waveLanguage.rawValue, forKey: "waveLanguage") } }
     var lastRoute = AppSettings.d.string(forKey: "lastRoute") ?? "home" { didSet { Self.d.set(lastRoute, forKey: "lastRoute") } }
 
     // MARK: Derived
@@ -162,6 +218,7 @@ final class AppSettings {
         case .songs: .songs
         case .albums: .albums
         case .artists: .artists
+        case .downloads: .downloads
         case .last: Route(storageKey: lastRoute) ?? .home
         }
     }
@@ -171,7 +228,7 @@ final class AppSettings {
                     "tintGlass", "glassTint", "coverRadius", "cardSize", "playerPlacement", "npCover", "npQueue",
                     "remaining", "menuBar", "playerLike", "density", "listCovers", "listNumbers", "listArtistCol",
                     "listAlbumCol", "zebra", "glassHighlight", "doubleClick", "startPage", "sbHome", "sbWave",
-                    "sbArtists", "sbAlbums", "sbSongs", "sbPlaylists", "sbPlCovers", "hq", "fade", "continueWave"]
+                    "sbArtists", "sbAlbums", "sbSongs", "sbPlaylists", "sbPlCovers", "hq", "fade", "continueWave", "crossfade", "reactiveBg", "sbDownloads"]
         keys.forEach { Self.d.removeObject(forKey: $0) }
         let fresh = AppSettings()
         theme = fresh.theme; accent = fresh.accent; customAccentHex = fresh.customAccentHex; fontStyle = fresh.fontStyle
@@ -188,6 +245,7 @@ final class AppSettings {
         sidebarSongs = fresh.sidebarSongs; sidebarPlaylists = fresh.sidebarPlaylists
         sidebarPlaylistCovers = fresh.sidebarPlaylistCovers; highQuality = fresh.highQuality
         fadeDuration = fresh.fadeDuration; continueWithWave = fresh.continueWithWave
+        crossfade = fresh.crossfade; reactiveBackground = fresh.reactiveBackground; sidebarDownloads = fresh.sidebarDownloads
     }
 }
 

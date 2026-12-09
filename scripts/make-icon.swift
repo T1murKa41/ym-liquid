@@ -87,11 +87,31 @@ func render(_ px: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
-for size in [16, 32, 128, 256, 512] {
-    try render(size).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
-    try render(size * 2).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
+// Render once at full size, then downscale: drawing the SF Symbol into a tiny scaled
+// context rasterised it at low resolution and it came out as a blurry bar.
+let masterData = render(1024)
+let master = NSBitmapImageRep(data: masterData)!
+
+func downscale(_ px: Int) -> Data {
+    if px == 1024 { return masterData }
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: px, pixelsHigh: px, bitsPerSample: 8,
+                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    let ctx = NSGraphicsContext(bitmapImageRep: rep)!
+    ctx.imageInterpolation = .high
+    NSGraphicsContext.current = ctx
+    master.draw(in: CGRect(x: 0, y: 0, width: px, height: px), from: .zero, operation: .copy,
+                fraction: 1, respectFlipped: false, hints: nil)
+    NSGraphicsContext.restoreGraphicsState()
+    return rep.representation(using: .png, properties: [:])!
 }
-try render(1024).write(to: root.appendingPathComponent("Support/AppIcon.png"))
+
+for size in [16, 32, 128, 256, 512] {
+    try downscale(size).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
+    try downscale(size * 2).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
+}
+try masterData.write(to: root.appendingPathComponent("Support/AppIcon.png"))
 
 let p = Process()
 p.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")

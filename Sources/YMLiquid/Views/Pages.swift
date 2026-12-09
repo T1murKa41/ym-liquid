@@ -61,6 +61,7 @@ struct WaveHeroCard: View {
         ZStack(alignment: .bottomLeading) {
             LiquidMesh(colors: player.coverColor.map(LiquidMesh.palette(around:)) ?? LiquidMesh().colors,
                        speed: active && player.isPlaying ? 0.8 : 0.2)
+                .breathing(active ? 1.5 : 0)
             LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -70,6 +71,7 @@ struct WaveHeroCard: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if let error { Text(error).font(.callout).foregroundStyle(.white.opacity(0.85)) }
+                    WaveSettingsBar(onDark: true).padding(.top, 8)
                 }
                 Spacer()
                 Button { WaveStarter.toggle(model: model, player: player, loading: $loading, error: $error) } label: {
@@ -88,7 +90,7 @@ struct WaveHeroCard: View {
             }
             .padding(24)
         }
-        .frame(height: 200)
+        .frame(height: 230)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
     }
@@ -98,18 +100,13 @@ struct WaveHeroCard: View {
 enum WaveStarter {
     static func toggle(model: AppModel, player: Player, loading: Binding<Bool>, error: Binding<String?>) {
         if player.isWave && player.current != nil { player.togglePlay(); return }
-        guard let api = model.api else { return }
+        guard model.api != nil, !model.isOffline else { error.wrappedValue = "Волна недоступна без сети"; return }
         loading.wrappedValue = true
         error.wrappedValue = nil
         Task {
             defer { loading.wrappedValue = false }
-            do {
-                let tracks = try await api.waveTracks()
-                if tracks.isEmpty { error.wrappedValue = "Волна пока пустая — попробуйте позже" }
-                player.play(tracks, wave: true)
-            } catch let e {
-                error.wrappedValue = e.localizedDescription
-            }
+            do { try await model.startWave() }
+            catch let e { error.wrappedValue = e.localizedDescription }
         }
     }
 }
@@ -133,8 +130,7 @@ struct WaveView: View {
                         .frame(width: 280, height: 280)
                         .clipShape(Circle())
                         .blur(radius: 6)
-                        .scaleEffect(waveActive && player.isPlaying ? 1.04 : 0.96)
-                        .animation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true), value: player.isPlaying)
+                        .breathing(2)
                     Circle().fill(.clear).frame(width: 300, height: 300).glassEffect(.clear, in: .circle)
                     Button { WaveStarter.toggle(model: model, player: player, loading: $loading, error: $error) } label: {
                         Image(systemName: waveActive && player.isPlaying ? "pause.fill" : "play.fill")
@@ -152,6 +148,15 @@ struct WaveView: View {
                 VStack(spacing: 6) {
                     Text("Моя волна").font(.system(size: 40, weight: .bold))
                     Text("Бесконечный поток музыки, подобранный под вас").font(.title3).foregroundStyle(.secondary)
+                }
+
+                WaveSettingsBar()
+
+                if waveActive, let cur = player.current {
+                    Button { model.dislike(cur) } label: {
+                        Label("Не нравится — пропустить", systemImage: "hand.thumbsdown")
+                    }
+                    .buttonStyle(.glass)
                 }
 
                 if let error { ErrorBanner(message: error).frame(maxWidth: 480) }
@@ -292,6 +297,8 @@ struct PlaylistView: View {
     @State private var playlist: Playlist?
     @State private var tracks: [Track] = []
     @State private var error: String?
+    @State private var renaming = false
+    @State private var confirmDelete = false
 
     var body: some View {
         ScrollView {
@@ -300,12 +307,29 @@ struct PlaylistView: View {
                 CollectionHeader(
                     title: playlist.title,
                     artist: playlist.ownerName,
-                    details: "\(tracks.count) треков · \(Int(total / 60)) мин",
+                    details: "\(tracks.count) треков · \(Int(total / 60)) мин" + (owned ? " · перетаскивайте треки, чтобы менять порядок" : ""),
                     coverURL: playlist.coverURL(600),
                     playAction: { player.play(tracks) },
-                    shuffleAction: { player.play(tracks, shuffled: true) }
+                    shuffleAction: { player.play(tracks, shuffled: true) },
+                    downloadTracks: tracks,
+                    extraMenu: owned ? AnyView(ownerMenu(playlist)) : nil
                 )
-                TrackList(tracks: tracks)
+                if owned {
+                    TrackList(
+                        tracks: tracks,
+                        onRemove: { i, t in
+                            tracks.remove(at: i)
+                            Task { await model.remove(at: i, track: t, from: playlist) }
+                        },
+                        onMove: { from, to, t in
+                            let moved = tracks.remove(at: from)
+                            tracks.insert(moved, at: to > from ? to - 1 : to)
+                            Task { await model.move(from: from, to: to, track: t, in: playlist) }
+                        }
+                    )
+                } else {
+                    TrackList(tracks: tracks)
+                }
             } else if let error {
                 ErrorBanner(message: error) { Task { await load() } }
             } else {
@@ -313,7 +337,25 @@ struct PlaylistView: View {
             }
         }
         .navigationTitle(playlist?.title ?? "Плейлист")
-        .task(id: "\(uid):\(kind)") { await load() }
+        .task(id: "\(uid):\(kind):\(model.playlistVersion)") { await load() }
+        .playlistNamePrompt($renaming, title: "Переименовать плейлист", initial: playlist?.title ?? "") { name in
+            if let playlist { Task { await model.renamePlaylist(playlist, to: name); await load() } }
+        }
+        .confirmationDialog("Удалить плейлист «\(playlist?.title ?? "")»?", isPresented: $confirmDelete) {
+            Button("Удалить", role: .destructive) { if let playlist { Task { await model.deletePlaylist(playlist) } } }
+        }
+    }
+
+    private var owned: Bool { uid == model.account?.uid }
+
+    private func ownerMenu(_ p: Playlist) -> some View {
+        Menu {
+            Button("Переименовать…") { renaming = true }
+            Button("Удалить плейлист…", role: .destructive) { confirmDelete = true }
+        } label: { Image(systemName: "ellipsis").frame(height: 22) }
+        .menuIndicator(.hidden)
+        .buttonStyle(.glass)
+        .fixedSize()
     }
 
     private func load() async {
@@ -345,7 +387,8 @@ struct AlbumView: View {
                         .compactMap { $0 }.joined(separator: " · "),
                     coverURL: album.coverURL(600),
                     playAction: { player.play(tracks) },
-                    shuffleAction: { player.play(tracks, shuffled: true) }
+                    shuffleAction: { player.play(tracks, shuffled: true) },
+                    downloadTracks: tracks
                 )
                 TrackList(tracks: tracks, compact: true)
             } else if let error {

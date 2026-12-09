@@ -103,6 +103,7 @@ struct AmbientBackground: View {
                 EmptyView()
             }
         }
+        .breathing()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
         .clipped()
@@ -163,6 +164,8 @@ struct CollectionHeader: View {
     var placeholderIcon = "music.note.list"
     var playAction: () -> Void
     var shuffleAction: () -> Void
+    var downloadTracks: [Track]? = nil
+    var extraMenu: AnyView? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
@@ -189,6 +192,8 @@ struct CollectionHeader: View {
                 HStack(spacing: 12) {
                     PillButton(title: "Слушать", systemImage: "play.fill", action: playAction)
                     PillButton(title: "Перемешать", systemImage: "shuffle", action: shuffleAction)
+                    if let downloadTracks, !downloadTracks.isEmpty { DownloadButton(tracks: downloadTracks) }
+                    if let extraMenu { extraMenu }
                 }
                 .padding(.top, 16)
             }
@@ -243,7 +248,7 @@ struct TrackColumnsHeader: View {
             Text("Название").frame(maxWidth: .infinity, alignment: .leading)
             if settings.showArtistColumn { Text("Исполнитель").frame(maxWidth: .infinity, alignment: .leading) }
             if settings.showAlbumColumn { Text("Альбом").frame(maxWidth: .infinity, alignment: .leading) }
-            Color.clear.frame(width: 18, height: 1)
+            Color.clear.frame(width: 46, height: 1)
             Image(systemName: "clock").frame(width: 48, alignment: .trailing)
         }
         .font(.caption.weight(.medium))
@@ -261,6 +266,7 @@ struct TrackRow: View {
     let isCurrent: Bool
     let isPlaying: Bool
     var forceCompact = false
+    var onRemove: (() -> Void)?
     let action: () -> Void
 
     @State private var hovering = false
@@ -326,6 +332,7 @@ struct TrackRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            DownloadStateIcon(track: track).frame(width: 16)
             ZStack {
                 if hovering || model.isLiked(track) { LikeButton(track: track) }
             }
@@ -348,7 +355,13 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(count: settings.doubleClickToPlay ? 2 : 1) { if track.available { action() } }
-        .contextMenu { TrackMenu(track: track) }
+        .contextMenu {
+            TrackMenu(track: track)
+            if let onRemove {
+                Divider()
+                Button(role: .destructive, action: onRemove) { Label("Удалить из плейлиста", systemImage: "minus.circle") }
+            }
+        }
     }
 
     private var rowFill: AnyShapeStyle {
@@ -383,6 +396,21 @@ struct TrackMenu: View {
                 ? Label("Убрать из «Мне нравится»", systemImage: "heart.slash")
                 : Label("Нравится", systemImage: "heart")
         }
+        Button { model.dislike(track) } label: { Label("Не нравится", systemImage: "hand.thumbsdown") }
+        if !model.ownedPlaylists.isEmpty {
+            Menu {
+                ForEach(model.ownedPlaylists) { p in
+                    Button(p.title) { Task { await model.add([track], to: p) } }
+                }
+            } label: { Label("Добавить в плейлист", systemImage: "text.badge.plus") }
+        }
+        Divider()
+        if model.downloads.isDownloaded(track) {
+            Button { model.downloads.remove(track) } label: { Label("Удалить загрузку", systemImage: "trash") }
+        } else {
+            Button { model.downloads.download([track]) } label: { Label("Скачать", systemImage: "arrow.down.circle") }
+                .disabled(model.isOffline)
+        }
         Divider()
         if let album = track.albums.first {
             Button { model.open(.album(id: album.id)) } label: { Label("Перейти к альбому", systemImage: "square.stack") }
@@ -403,9 +431,14 @@ struct TrackList: View {
     var showHeader = true
     var compact = false
     var onReachEnd: (() -> Void)?
+    /// Enables "Remove from playlist" in the row menu.
+    var onRemove: ((Int, Track) -> Void)?
+    /// Enables drag-to-reorder.
+    var onMove: ((Int, Int, Track) -> Void)?
 
     @Environment(Player.self) private var player
     @Environment(AppSettings.self) private var settings
+    @State private var dropTarget: Int?
 
     var body: some View {
         LazyVStack(spacing: 0) {
@@ -413,18 +446,38 @@ struct TrackList: View {
                 TrackColumnsHeader()
             }
             ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                TrackRow(
+                let row = TrackRow(
                     track: track,
                     number: i + 1,
                     isCurrent: player.current == track,
                     isPlaying: player.isPlaying,
-                    forceCompact: compact
+                    forceCompact: compact,
+                    onRemove: onRemove.map { remove in { remove(i, track) } }
                 ) {
                     if player.current == track { player.togglePlay() }
                     else { player.play(tracks, startAt: i) }
                 }
                 .padding(.horizontal, 18)
                 .onAppear { if i == tracks.count - 1 { onReachEnd?() } }
+
+                if let onMove {
+                    row
+                        .draggable("\(i)") {
+                            Label(track.displayTitle, systemImage: "music.note").padding(8)
+                        }
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let from = items.first.flatMap(Int.init), tracks.indices.contains(from) else { return false }
+                            onMove(from, i, tracks[from])
+                            return true
+                        } isTargeted: { dropTarget = $0 ? i : (dropTarget == i ? nil : dropTarget) }
+                        .overlay(alignment: .top) {
+                            if dropTarget == i {
+                                Capsule().fill(.tint).frame(height: 3).padding(.horizontal, 24)
+                            }
+                        }
+                } else {
+                    row
+                }
             }
         }
     }
