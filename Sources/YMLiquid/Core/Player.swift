@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class Player {
-    enum RepeatMode { case off, all, one }
+    enum RepeatMode: String, Codable { case off, all, one }
 
     private(set) var queue: [Track] = []
     private(set) var index: Int?
@@ -17,6 +17,86 @@ final class Player {
     private(set) var coverColor: Color?
     private(set) var sleepTimerEnd: Date?
     private(set) var waveStation = "user:onyourwave"
+    private struct Session: Codable {
+        var queue: [Track]
+        var originalOrder: [Track]
+        var index: Int
+        var time: Double
+        var wave: Bool
+        var station: String
+        var shuffled: Bool
+        var repeatMode: RepeatMode
+    }
+
+    private(set) var recentTracks = (UserDefaults.standard.data(forKey: "recentTracks")
+        .flatMap { try? JSONDecoder().decode([Track].self, from: $0) }) ?? []
+    @ObservationIgnored private var lastSave = Date.distantPast
+    @ObservationIgnored private var resumePosition: Double?
+    @ObservationIgnored private var sessionEnabled = false
+
+    func restoreSession() {
+        guard !sessionEnabled else { return }
+        sessionEnabled = true
+        guard current == nil, let data = UserDefaults.standard.data(forKey: "playbackSession"),
+              let saved = try? JSONDecoder().decode(Session.self, from: data),
+              saved.queue.indices.contains(saved.index) else { return }
+        queue = saved.queue
+        originalOrder = saved.originalOrder
+        index = saved.index
+        isWave = saved.wave
+        waveStation = saved.station
+        isShuffled = saved.shuffled
+        repeatMode = saved.repeatMode
+        duration = current?.duration ?? 0
+        currentTime = saved.time
+        resumePosition = saved.time
+        if let current { updateCoverColor(for: current); updateNowPlayingInfo() }
+    }
+
+    func saveSession() {
+        guard sessionEnabled, let index, queue.indices.contains(index) else { return }
+        let savedQueue = isWave ? [queue[index]] : queue
+        let session = Session(queue: savedQueue, originalOrder: isWave ? savedQueue : originalOrder,
+                              index: isWave ? 0 : index, time: currentTime.isFinite ? max(0, currentTime) : 0,
+                              wave: isWave, station: waveStation, shuffled: isShuffled, repeatMode: repeatMode)
+        if let data = try? JSONEncoder().encode(session) {
+            UserDefaults.standard.set(data, forKey: "playbackSession")
+        }
+        lastSave = .now
+    }
+
+    private func recordPlayback(_ track: Track) {
+        recentTracks.removeAll { $0.id == track.id }
+        recentTracks.insert(track, at: 0)
+        recentTracks = Array(recentTracks.prefix(500))
+        if let data = try? JSONEncoder().encode(recentTracks) {
+            UserDefaults.standard.set(data, forKey: "recentTracks")
+        }
+        saveSession()
+    }
+
+    func editUpcoming(_ offsets: IndexSet, destination: Int? = nil) {
+        guard !isWave, let index else { return }
+        var upcoming = upNext
+        guard !offsets.isEmpty, offsets.allSatisfy(upcoming.indices.contains) else { return }
+        if let destination, (0...upcoming.count).contains(destination) {
+            upcoming.move(fromOffsets: offsets, toOffset: destination)
+        } else if destination == nil {
+            upcoming.remove(atOffsets: offsets)
+        } else { return }
+        crossfadeTask?.cancel()
+        queue = Array(queue[...index]) + upcoming
+        originalOrder = queue
+        isShuffled = false
+        saveSession()
+    }
+
+    func playUpcoming(at offset: Int) {
+        guard !isWave, let index, upNext.indices.contains(offset) else { return }
+        self.index = index + 1 + offset
+        loadCurrent()
+    }
+
     var currentTime: Double = 0
     var repeatMode: RepeatMode = .off
     var lastError: String?
@@ -82,6 +162,9 @@ final class Player {
                     guard let self, let p, p === self.av, !self.isScrubbing else { return }
                     self.currentTime = time.seconds
                     if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
+                    if self.av.currentItem != nil, Date.now.timeIntervalSince(self.lastSave) >= 5 {
+                        self.saveSession()
+                    }
                     self.checkCrossfade()
                 }
             })
@@ -107,6 +190,7 @@ final class Player {
         isBuffering = av.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if !isPlaying { LevelMeter.shared.reset() }
         updateNowPlayingPlayback()
+        if !isPlaying { saveSession() }
     }
 
     // MARK: - Queue
@@ -140,6 +224,7 @@ final class Player {
         if let existing = queue.firstIndex(of: track), existing > index { queue.remove(at: existing) }
         queue.insert(track, at: index + 1)
         originalOrder.append(track)
+        saveSession()
     }
 
     func addToQueue(_ track: Track) {
@@ -147,6 +232,7 @@ final class Player {
         guard index != nil else { play([track]); return }
         queue.append(track)
         originalOrder.append(track)
+        saveSession()
     }
 
     func removeFromQueue(_ track: Track) {
@@ -156,8 +242,7 @@ final class Player {
     }
 
     func clearUpNext() {
-        guard let index else { return }
-        queue = Array(queue[...index])
+        editUpcoming(IndexSet(integersIn: upNext.indices))
     }
 
     func toggleShuffle() {
@@ -170,10 +255,12 @@ final class Player {
             queue = originalOrder
             index = queue.firstIndex(of: cur) ?? 0
         }
+        saveSession()
     }
 
     func cycleRepeat() {
         repeatMode = switch repeatMode { case .off: .all; case .all: .one; case .one: .off }
+        saveSession()
     }
 
     // MARK: - My Wave
@@ -215,7 +302,7 @@ final class Player {
 
     func togglePlay() {
         guard current != nil else { return }
-        if av.currentItem == nil { loadCurrent(); return }
+        if av.currentItem == nil { loadCurrent(at: resumePosition ?? 0); return }
         fade(toPlaying: !isPlaying)
     }
 
@@ -260,7 +347,10 @@ final class Player {
     }
 
     func seek(to seconds: Double) {
+        guard seconds.isFinite else { return }
         currentTime = seconds
+        if resumePosition != nil { resumePosition = seconds }
+        saveSession()
         av.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlayingPlayback()
     }
@@ -270,6 +360,8 @@ final class Player {
     }
 
     func stop() {
+        resumePosition = nil
+        UserDefaults.standard.removeObject(forKey: "playbackSession")
         loadTask?.cancel()
         crossfadeTask?.cancel()
         crossfading = false
@@ -314,7 +406,7 @@ final class Player {
         }
     }
 
-    private func loadCurrent() {
+    private func loadCurrent(at position: Double = 0) {
         guard let track = current else { return }
         loadTask?.cancel()
         fadeTask?.cancel()
@@ -324,25 +416,34 @@ final class Player {
         other.pause()
         other.replaceCurrentItem(with: nil)
         av.pause()
+        av.replaceCurrentItem(with: nil)
         av.volume = Float(volume)
         lastError = nil
-        currentTime = 0
+        resumePosition = nil
+        currentTime = position
         duration = track.duration
         isBuffering = true
         updateNowPlayingInfo()
         updateCoverColor(for: track)
+        saveSession()
 
         loadTask = Task {
             do {
                 let item = try await makeItem(for: track)
                 try Task.checkCancellation()
                 av.replaceCurrentItem(with: item)
+                if position > 0 {
+                    await av.seek(to: CMTime(seconds: position, preferredTimescale: 600))
+                    try Task.checkCancellation()
+                }
                 av.play()
+                recordPlayback(track)
                 attachTap(item)
                 waveFeedback(.trackStarted, track: track)
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
+                resumePosition = position
                 lastError = downloads?.localURL(for: track.id) == nil && api == nil
                     ? "Трек не скачан, а сети нет"
                     : error.localizedDescription
@@ -391,6 +492,7 @@ final class Player {
             updateNowPlayingInfo()
             updateCoverColor(for: track)
             attachTap(item)
+            recordPlayback(track)
             waveFeedback(.trackStarted, track: track)
             syncStatus()
 

@@ -275,7 +275,10 @@ final class YandexMusicAPI: Sendable {
     func download(_ url: URL) async throws -> URL {
         let (tmp, resp) = try await session.download(from: url)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else { throw YMError.http(code, nil) }
+        guard (200..<300).contains(code) else {
+            try? FileManager.default.removeItem(at: tmp)
+            throw YMError.http(code, nil)
+        }
         return tmp
     }
 

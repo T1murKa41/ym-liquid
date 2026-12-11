@@ -6,6 +6,7 @@ enum Route: Hashable {
     case songs
     case albums
     case artists
+    case recent
     case downloads
     case search
     case playlist(uid: Int, kind: Int)
@@ -17,6 +18,7 @@ enum Route: Hashable {
         switch self {
         case .home: "home"; case .wave: "wave"; case .songs: "songs"; case .albums: "albums"; case .artists: "artists"
         case .downloads: "downloads"
+        case .recent: "recent"
         case .playlist(let uid, let kind): "playlist:\(uid):\(kind)"
         default: nil
         }
@@ -29,6 +31,7 @@ enum Route: Hashable {
         case "songs": self = .songs
         case "albums": self = .albums
         case "artists": self = .artists
+        case "recent": self = .recent
         case "downloads": self = .downloads
         default:
             let p = storageKey.split(separator: ":")
@@ -114,6 +117,7 @@ final class AppModel {
             self.api = api
             self.account = account
             player.api = api
+            player.restoreSession()
             downloads.api = api
             isOffline = false
             if persist { Keychain.save(token) }
@@ -130,6 +134,7 @@ final class AppModel {
                 self.api = api
                 downloads.api = api
                 phase = .signedIn
+                player.restoreSession()
                 selection = .downloads
             } else {
                 authError = error.localizedDescription
@@ -145,6 +150,8 @@ final class AppModel {
 
     func signOut() {
         player.stop()
+        player.api = nil
+        downloads.api = nil
         Keychain.delete()
         api = nil
         account = nil

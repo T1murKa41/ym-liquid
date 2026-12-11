@@ -98,6 +98,7 @@ struct MainView: View {
         case .albums: AlbumsView()
         case .artists: ArtistsView()
         case .downloads: DownloadsView()
+        case .recent: RecentTracksView()
         case .search: SearchView()
         case .playlist(let uid, let kind): PlaylistView(uid: uid, kind: kind)
         case .album(let id): AlbumView(id: id)
@@ -123,11 +124,12 @@ struct Sidebar: View {
                     if settings.sidebarWave { Label("Моя волна", systemImage: "dot.radiowaves.left.and.right").tag(Route.wave) }
                 }
             }
-            if settings.sidebarArtists || settings.sidebarAlbums || settings.sidebarSongs || settings.sidebarDownloads {
+            Group {
                 Section("Медиатека") {
                     if settings.sidebarArtists { Label("Исполнители", systemImage: "music.mic").tag(Route.artists) }
                     if settings.sidebarAlbums { Label("Альбомы", systemImage: "square.stack").tag(Route.albums) }
                     if settings.sidebarSongs { Label("Песни", systemImage: "music.note").tag(Route.songs) }
+                    Label("Недавно слушал", systemImage: "clock").tag(Route.recent)
                     if settings.sidebarDownloads {
                         Label {
                             HStack {

@@ -151,11 +151,41 @@ struct DownloadsView: View {
                     .padding(.bottom, 8)
                 }
             }
-            if dl.tracks.isEmpty {
+            if !dl.jobs.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("Загрузки").font(.headline)
+                        Spacer()
+                        if dl.jobs.contains(where: { dl.state(of: $0) == .failed }) {
+                            Button("Повторить все") { dl.retryFailed() }
+                        }
+                    }
+                    ForEach(dl.jobs) { track in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(track.displayTitle).lineLimit(1)
+                                Text(downloadStatus(track)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if dl.state(of: track) == .downloading {
+                                ProgressView().controlSize(.small)
+                            }
+                            if dl.state(of: track) == .failed {
+                                Button("Повторить") { dl.download([track]) }
+                            }
+                            Button(dl.state(of: track) == .failed ? "Скрыть" : "Отменить") { dl.cancel(track) }
+                        }
+                    }
+                }
+                .padding(16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 28)
+            }
+            if dl.tracks.isEmpty && dl.jobs.isEmpty {
                 ContentUnavailableView("Пока ничего не скачано", systemImage: "arrow.down.circle",
                                        description: Text("Нажмите «Скачать» в альбоме или плейлисте или выберите «Скачать» в меню трека"))
                     .frame(minHeight: 360)
-            } else {
+            } else if !dl.tracks.isEmpty {
                 TrackList(tracks: dl.tracks)
             }
         }
@@ -164,6 +194,16 @@ struct DownloadsView: View {
             Button("Удалить", role: .destructive) { dl.removeAll() }
         }
     }
+
+    private func downloadStatus(_ track: Track) -> String {
+        switch model.downloads.state(of: track) {
+        case .queued: "В очереди"
+        case .downloading: "Скачивается"
+        case .failed: model.downloads.errors[track.id] ?? "Ошибка загрузки"
+        case .done, nil: ""
+        }
+    }
+
 }
 
 // MARK: - Offline banner
@@ -243,6 +283,45 @@ struct LikeSlot: View {
             DislikeButton(track: track, size: size)
         } else {
             LikeButton(track: track, size: size)
+        }
+    }
+}
+
+struct RecentTracksView: View {
+    @Environment(Player.self) private var player
+    @State private var query = ""
+
+    var body: some View {
+        let tracks = player.recentTracks.filter {
+            query.isEmpty || "\($0.displayTitle) \($0.artistNames)".localizedStandardContains(query)
+        }
+
+        ScrollView {
+            LargeTitle(title: "Недавно слушал", subtitle: "\(tracks.count) треков")
+            TextField("Найти в истории", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 28)
+            if tracks.isEmpty {
+                ContentUnavailableView(query.isEmpty ? "История пуста" : "Ничего не найдено",
+                                       systemImage: "clock")
+            } else {
+                TrackList(tracks: tracks)
+            }
+        }
+        .navigationTitle("Недавно слушал")
+    }
+}
+
+struct FloatingMiniPlayerWindow: View {
+    @Binding var floats: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Toggle("Поверх всех окон", isOn: $floats)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .padding([.top, .horizontal], 16)
+            MiniPlayerView()
         }
     }
 }

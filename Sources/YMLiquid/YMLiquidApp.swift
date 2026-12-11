@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct YMLiquidApp: App {
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("miniPlayerFloats") private var miniPlayerFloats = true
     @State private var model = AppModel()
 
     init() {
@@ -15,11 +17,31 @@ struct YMLiquidApp: App {
         WindowGroup("YM Liquid") {
             themed(RootView())
                 .frame(minWidth: 1000, minHeight: 660)
+                .onOpenURL { url in
+                    guard url.scheme == "ymliquid" else { return }
+                    switch url.host {
+                    case "mini": openWindow(id: "mini-player")
+                    case "recent": model.selection = .recent
+                    case "downloads": model.selection = .downloads
+                    case "wave": model.selection = .wave
+                    default: break
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    model.player.saveSession()
+                }
                 .onAppear { NSApplication.shared.activate() }
         }
         .defaultSize(width: 1320, height: 840)
         .windowToolbarStyle(.unified)
         .commands { PlaybackCommands(model: model) }
+
+        Window("Мини-плеер YM Liquid", id: "mini-player") {
+            themed(FloatingMiniPlayerWindow(floats: $miniPlayerFloats))
+        }
+        .windowLevel(miniPlayerFloats ? .floating : .normal)
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
 
         Settings {
             themed(SettingsView())
@@ -43,10 +65,13 @@ struct YMLiquidApp: App {
 }
 
 struct PlaybackCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
     let model: AppModel
 
     var body: some Commands {
         CommandMenu("Воспроизведение") {
+            Button("Открыть мини-плеер") { openWindow(id: "mini-player") }
+                .keyboardShortcut("m", modifiers: [.command, .option])
             Button(model.player.isPlaying ? "Пауза" : "Играть") { model.player.togglePlay() }
                 .keyboardShortcut("p", modifiers: .command)
             Button("Следующий трек") { model.player.next() }

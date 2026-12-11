@@ -280,56 +280,77 @@ struct FloatingPlayerBar: View {
 
 struct QueueView: View {
     @Environment(Player.self) private var player
+    @Environment(AppModel.self) private var model
     @State private var showHistory = false
+    @State private var selected: Set<Int> = []
+    @State private var namingPlaylist = false
+    @State private var saveError = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Picker("", selection: $showHistory) {
-                    Text("Далее").tag(false)
-                    Text("История").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                if !showHistory && !player.upNext.isEmpty {
-                    Button("Очистить") { player.clearUpNext() }.buttonStyle(.borderless)
-                }
+            Picker("", selection: $showHistory) {
+                Text("Далее").tag(false)
+                Text("История").tag(true)
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
             .padding(12)
 
-            if let cur = player.current, !showHistory {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Сейчас играет").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    QueueRow(track: cur, highlighted: true)
+            if showHistory {
+                List(player.recentTracks) { track in
+                    QueueRow(track: track, highlighted: false)
+                        .onTapGesture(count: 2) { player.play([track]) }
                 }
-                .padding(.horizontal, 12)
-            }
-
-            let items = showHistory ? player.history.reversed() : player.upNext
-            if items.isEmpty && player.isWave && !showHistory {
-                ContentUnavailableView("Играет «Моя волна»", systemImage: "dot.radiowaves.left.and.right",
-                                       description: Text("Следующие треки подбираются на ходу"))
-                    .frame(maxHeight: .infinity)
-            } else if items.isEmpty {
-                ContentUnavailableView(showHistory ? "История пуста" : "Очередь пуста",
-                                       systemImage: "list.bullet")
-                    .frame(maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, t in
-                        QueueRow(track: t, highlighted: false)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { player.jump(to: t) }
-                            .contextMenu {
-                                Button("Воспроизвести") { player.jump(to: t) }
-                                if !showHistory { Button("Убрать из очереди") { player.removeFromQueue(t) } }
-                            }
-                            .listRowSeparator(.hidden)
+                if let track = player.current {
+                    QueueRow(track: track, highlighted: true).padding(.horizontal, 12)
+                }
+                if player.upNext.isEmpty {
+                    ContentUnavailableView(player.isWave ? "Играет «Моя волна»" : "Очередь пуста",
+                                           systemImage: "list.bullet")
+                } else {
+                    HStack {
+                        Button("Удалить выбранное") {
+                            player.editUpcoming(IndexSet(selected))
+                            selected.removeAll()
+                        }
+                        .disabled(selected.isEmpty)
+                        Menu {
+                            Button("Сохранить как плейлист…") { namingPlaylist = true }
+                                .disabled(model.account == nil || model.isOffline)
+                            Button("Очистить очередь") { player.clearUpNext() }
+                        } label: { Image(systemName: "ellipsis.circle") }
+                    }
+                    .padding(12)
+                    List(selection: $selected) {
+                        ForEach(Array(player.upNext.enumerated()), id: \.offset) { offset, track in
+                            QueueRow(track: track, highlighted: false)
+                                .tag(offset)
+                                .onTapGesture(count: 2) { player.playUpcoming(at: offset) }
+                                .contextMenu {
+                                    Button("Воспроизвести") { player.playUpcoming(at: offset) }
+                                    Button("Убрать из очереди") { player.editUpcoming(IndexSet(integer: offset)) }
+                                }
+                        }
+                        .onMove { player.editUpcoming($0, destination: $1) }
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
             }
+        }
+        .onChange(of: player.upNext) { selected.removeAll() }
+        .playlistNamePrompt($namingPlaylist, title: "Сохранить очередь") { name in
+            let tracks = player.upNext
+            guard !tracks.isEmpty else { return }
+            Task {
+                model.playlistError = nil
+                if let playlist = await model.createPlaylist(title: name) {
+                    await model.add(tracks, to: playlist)
+                }
+                saveError = model.playlistError != nil
+            }
+        }
+        .alert("Не удалось сохранить очередь", isPresented: $saveError) {
+            Button("OK") { model.playlistError = nil }
         }
     }
 }
