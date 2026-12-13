@@ -250,7 +250,10 @@ struct FloatingPlayerBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(spacing: 2) {
-                    TransportControls()
+                    HStack {
+                        if settings.interfaceMode == .retro { RetroMeter() }
+                        TransportControls()
+                    }
                     ScrubBar().frame(minWidth: 260, maxWidth: 440)
                 }
                 .layoutPriority(1)
@@ -425,16 +428,22 @@ struct NowPlayingView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSettings.self) private var settings
     @State private var showLyrics = false
+    @State private var hoveringControls = false
+    @State private var hideControls = false
+    @State private var lastInteraction = Date.now
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var immersive: Bool { settings.interfaceMode == .immersive }
 
     var body: some View {
         ZStack {
             if let url = player.current?.coverURL(400) {
                 Color.clear
                     .overlay { CoverImage(url: url, cornerRadius: 0).scaledToFill() }
-                    .blur(radius: 100, opaque: true)
+                    .blur(radius: immersive ? 12 : 100, opaque: true)
                     .saturation(1.6)
                     .breathing(1.4)
-                    .overlay(Color.black.opacity(0.3))
+                    .overlay(Color.black.opacity(immersive ? 0.6 : 0.3))
                     .id(url)
                     .transition(.opacity)
             } else {
@@ -444,7 +453,9 @@ struct NowPlayingView: View {
             if let track = player.current {
                 HStack(alignment: .center, spacing: 48) {
                     VStack(spacing: 26) {
-                        NowPlayingCover(track: track, size: 340)
+                        NowPlayingCover(track: track, size: immersive || settings.interfaceMode == .retro ? 260 : 340)
+                            .id(settings.nowPlayingCover)
+                        if settings.interfaceMode == .retro { RetroMeter() }
 
                         VStack(spacing: 6) {
                             HStack(spacing: 10) {
@@ -475,9 +486,14 @@ struct NowPlayingView: View {
                                 PlaybackOptionsMenu().buttonStyle(.plain)
                             }
                         }
-                        .frame(width: 420)
+                        .frame(width: 380)
                         .padding(24)
                         .appGlass(.rect(cornerRadius: 32))
+                        .opacity(hideControls ? 0 : 1)
+                        .onHover { inside in
+                            hoveringControls = inside
+                            if inside { hideControls = false }
+                        }
                     }
 
                     if showLyrics {
@@ -520,6 +536,23 @@ struct NowPlayingView: View {
             .padding(.leading, 24)
             .help("Свернуть (Esc)")
         }
+        .onAppear { showLyrics = immersive }
+        .onContinuousHover { phase in
+            if case .active = phase, immersive {
+                lastInteraction = .now
+                hideControls = false
+            }
+        }
+        .task(id: lastInteraction) {
+            guard immersive, !reduceMotion else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled && player.isPlaying && !hoveringControls { hideControls = true }
+        }
+        .onChange(of: player.isPlaying) { _, _ in
+            hideControls = false
+            lastInteraction = .now
+        }
+        .animation(.easeInOut(duration: 0.25), value: hideControls)
         .animation(.easeInOut(duration: 0.8), value: player.current?.id)
         .onChange(of: player.current == nil) { _, empty in if empty { close() } }
     }

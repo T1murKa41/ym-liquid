@@ -2,14 +2,14 @@ import SwiftUI
 
 // MARK: - Option enums
 
-enum ThemeMode: String, CaseIterable, Identifiable {
+enum ThemeMode: String, Codable, CaseIterable, Identifiable {
     case system, light, dark
     var id: String { rawValue }
     var title: String { switch self { case .system: "Как в системе"; case .light: "Светлая"; case .dark: "Тёмная" } }
     var scheme: ColorScheme? { switch self { case .system: nil; case .light: .light; case .dark: .dark } }
 }
 
-enum AccentChoice: String, CaseIterable, Identifiable {
+enum AccentChoice: String, Codable, CaseIterable, Identifiable {
     case pink, red, orange, yellow, green, mint, teal, blue, indigo, purple, cover, custom
     var id: String { rawValue }
     var title: String {
@@ -29,31 +29,31 @@ enum AccentChoice: String, CaseIterable, Identifiable {
     }
 }
 
-enum BackgroundStyle: String, CaseIterable, Identifiable {
+enum BackgroundStyle: String, Codable, CaseIterable, Identifiable {
     case cover, mesh, plain
     var id: String { rawValue }
     var title: String { switch self { case .cover: "Обложка трека"; case .mesh: "Жидкий градиент"; case .plain: "Без фона" } }
 }
 
-enum GlassVariant: String, CaseIterable, Identifiable {
+enum GlassVariant: String, Codable, CaseIterable, Identifiable {
     case regular, clear
     var id: String { rawValue }
     var title: String { self == .regular ? "Матовое" : "Прозрачное" }
 }
 
-enum PlayerPlacement: String, CaseIterable, Identifiable {
+enum PlayerPlacement: String, Codable, CaseIterable, Identifiable {
     case toolbar, floating
     var id: String { rawValue }
     var title: String { self == .toolbar ? "В панели инструментов (как в Музыке)" : "Плавающая панель снизу" }
 }
 
-enum CoverStyle: String, CaseIterable, Identifiable {
+enum CoverStyle: String, Codable, CaseIterable, Identifiable {
     case square, circle, vinyl
     var id: String { rawValue }
     var title: String { switch self { case .square: "Квадрат"; case .circle: "Круг"; case .vinyl: "Виниловая пластинка" } }
 }
 
-enum RowDensity: String, CaseIterable, Identifiable {
+enum RowDensity: String, Codable, CaseIterable, Identifiable {
     case compact, regular, comfortable
     var id: String { rawValue }
     var title: String { switch self { case .compact: "Плотно"; case .regular: "Обычно"; case .comfortable: "Просторно" } }
@@ -61,7 +61,7 @@ enum RowDensity: String, CaseIterable, Identifiable {
     var coverSize: CGFloat { switch self { case .compact: 28; case .regular: 36; case .comfortable: 46 } }
 }
 
-enum FontStyle: String, CaseIterable, Identifiable {
+enum FontStyle: String, Codable, CaseIterable, Identifiable {
     case standard, rounded, serif, mono
     var id: String { rawValue }
     var title: String { switch self { case .standard: "Системный"; case .rounded: "Скруглённый"; case .serif: "С засечками"; case .mono: "Моноширинный" } }
@@ -133,6 +133,54 @@ final class AppSettings {
     }
     private static func b(_ k: String, _ def: Bool) -> Bool { d.object(forKey: k) as? Bool ?? def }
     private static func n(_ k: String, _ def: Double) -> Double { d.object(forKey: k) as? Double ?? def }
+
+    var windowLayout = AppSettings.e("windowLayout", WindowLayout.sidebar) {
+        didSet { Self.d.set(windowLayout.rawValue, forKey: "windowLayout") }
+    }
+
+    private(set) var interfaceMode = AppSettings.e("interfaceMode", InterfaceMode.native) {
+        didSet { Self.d.set(interfaceMode.rawValue, forKey: "interfaceMode") }
+    }
+    private(set) var presets = InterfaceLibrary.load() {
+        didSet {
+            if let data = try? JSONEncoder().encode(presets) {
+                Self.d.set(data, forKey: "interfaceLibrary")
+            }
+        }
+    }
+
+    func switchMode(to mode: InterfaceMode) {
+        guard mode != interfaceMode else { return }
+        presets.edits[interfaceMode] = InterfaceStyle(self)
+        interfaceMode = mode
+        (presets.edits[mode] ?? InterfaceStyle(mode)).apply(to: self)
+    }
+
+    func resetMode() {
+        presets.edits[interfaceMode] = nil
+        InterfaceStyle(interfaceMode).apply(to: self)
+    }
+
+    func savePreset(named name: String) {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        presets.saved.append(InterfacePreset(name: title, mode: interfaceMode, style: InterfaceStyle(self)))
+    }
+
+    func loadPreset(_ preset: InterfacePreset) {
+        switchMode(to: preset.mode)
+        preset.style.apply(to: self)
+    }
+
+    func deletePreset(_ preset: InterfacePreset) {
+        presets.saved.removeAll { $0.id == preset.id }
+    }
+
+    var homeLayout = HomeLayout.load() {
+        didSet {
+            if let data = try? JSONEncoder().encode(homeLayout) { Self.d.set(data, forKey: "homeLayout") }
+        }
+    }
 
     // Appearance
     var theme = AppSettings.e("theme", ThemeMode.system) { didSet { Self.d.set(theme.rawValue, forKey: "theme") } }
@@ -224,6 +272,10 @@ final class AppSettings {
     }
 
     func resetAll() {
+        windowLayout = .sidebar
+        interfaceMode = .native
+        presets.edits.removeAll()
+        homeLayout = HomeLayout()
         let keys = ["theme", "accent", "customAccent", "fontStyle", "background", "bgIntensity", "bgBlur", "glass",
                     "tintGlass", "glassTint", "coverRadius", "cardSize", "playerPlacement", "npCover", "npQueue",
                     "remaining", "menuBar", "playerLike", "density", "listCovers", "listNumbers", "listArtistCol",

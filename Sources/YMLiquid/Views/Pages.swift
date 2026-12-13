@@ -5,41 +5,63 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
 
+    @Environment(AppSettings.self) private var settings
+    @State private var editing = false
+
+    @ViewBuilder private func section(_ block: HomeBlock) -> some View {
+        switch block {
+        case .wave:
+            WaveHeroCard().padding(.horizontal, 30)
+        case .playlists:
+            if !model.playlists.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionTitle(title: "Ваши плейлисты")
+                    Shelf(items: model.playlists) { p in
+                        Button { model.open(.playlist(uid: p.uid, kind: p.kind)) } label: { PlaylistCard(playlist: p) }
+                    }
+                }
+            }
+        case .liked:
+            if !model.recentLiked.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionTitle(title: "Недавно понравилось") { model.selection = .songs }
+                    TrackList(tracks: Array(model.recentLiked.prefix(10)), showHeader: false, compact: true)
+                }
+            }
+        case .albums:
+            if !model.likedAlbums.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionTitle(title: "Любимые альбомы") { model.selection = .albums }
+                    Shelf(items: model.likedAlbums) { a in
+                        Button { model.open(.album(id: a.id)) } label: { AlbumCard(album: a) }
+                    }
+                }
+            }
+        case .artists:
+            if !model.likedArtists.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionTitle(title: "Ваши исполнители") { model.selection = .artists }
+                    Shelf(items: model.likedArtists) { a in
+                        Button { model.open(.artist(id: a.id)) } label: { ArtistCard(artist: a) }
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                LargeTitle(title: "Главная")
-                WaveHeroCard().padding(.horizontal, 30)
-
-                if !model.playlists.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SectionTitle(title: "Ваши плейлисты")
-                        Shelf(items: model.playlists) { p in
-                            Button { model.open(.playlist(uid: p.uid, kind: p.kind)) } label: { PlaylistCard(playlist: p) }
-                        }
-                    }
+                HStack {
+                    LargeTitle(title: "Главная")
+                    Spacer()
+                    Button { editing = true } label: { Label("Настроить", systemImage: "slider.horizontal.3") }
+                        .buttonStyle(.glass)
+                        .padding(.trailing, 30)
+                        .popover(isPresented: $editing) { HomeEditor() }
                 }
-                if !model.recentLiked.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SectionTitle(title: "Недавно понравилось") { model.selection = .songs }
-                        TrackList(tracks: Array(model.recentLiked.prefix(10)), showHeader: false, compact: true)
-                    }
-                }
-                if !model.likedAlbums.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SectionTitle(title: "Любимые альбомы") { model.selection = .albums }
-                        Shelf(items: model.likedAlbums) { a in
-                            Button { model.open(.album(id: a.id)) } label: { AlbumCard(album: a) }
-                        }
-                    }
-                }
-                if !model.likedArtists.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SectionTitle(title: "Ваши исполнители") { model.selection = .artists }
-                        Shelf(items: model.likedArtists) { a in
-                            Button { model.open(.artist(id: a.id)) } label: { ArtistCard(artist: a) }
-                        }
-                    }
+                ForEach(settings.homeLayout.order) { block in
+                    if !settings.homeLayout.hidden.contains(block) { section(block) }
                 }
             }
             .padding(.bottom, 30)
@@ -50,6 +72,7 @@ struct HomeView: View {
 
 /// Wide "My Wave" card shown on Home.
 struct WaveHeroCard: View {
+    @Environment(AppSettings.self) private var settings
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
     @State private var loading = false
@@ -59,9 +82,18 @@ struct WaveHeroCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            LiquidMesh(colors: player.coverColor.map(LiquidMesh.palette(around:)) ?? LiquidMesh().colors,
-                       speed: active && player.isPlaying ? 0.8 : 0.2)
-                .breathing(active ? 1.5 : 0)
+            switch settings.interfaceMode {
+            case .classic:
+                LinearGradient(colors: [.black, .yellow.opacity(0.65)], startPoint: .leading, endPoint: .trailing)
+            case .minimal:
+                Color(white: 0.22)
+            case .retro:
+                LinearGradient(colors: [.brown, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+            default:
+                LiquidMesh(colors: player.coverColor.map(LiquidMesh.palette(around:)) ?? LiquidMesh().colors,
+                           speed: active && player.isPlaying ? 0.8 : 0.2)
+                    .breathing(active ? 1.5 : 0)
+            }
             LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -90,7 +122,7 @@ struct WaveHeroCard: View {
             }
             .padding(24)
         }
-        .frame(height: 230)
+        .frame(height: settings.interfaceMode == .minimal ? 150 : 230)
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
     }
@@ -492,7 +524,7 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 26) {
                 if model.searchQuery.trimmingCharacters(in: .whitespaces).isEmpty {
                     ContentUnavailableView("Поиск", systemImage: "magnifyingglass",
-                                           description: Text("Введите запрос в поле поиска на боковой панели"))
+                                           description: Text("Введите название трека, альбома или исполнителя"))
                         .frame(maxWidth: .infinity, minHeight: 360)
                 } else if let error {
                     ErrorBanner(message: error)

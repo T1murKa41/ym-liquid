@@ -64,6 +64,11 @@ private struct AppearanceSettings: View {
     var body: some View {
         @Bindable var s = settings
         Form {
+            Section("Окно приложения") {
+                LayoutPicker().pickerStyle(.segmented).labelsHidden()
+                Text(s.windowLayout.description).font(.callout).foregroundStyle(.secondary)
+            }
+            ModeGallery()
             Section("Тема") {
                 Picker("Оформление", selection: $s.theme) {
                     ForEach(ThemeMode.allCases) { Text($0.title).tag($0) }
@@ -135,10 +140,13 @@ private struct PlayerSettings: View {
         @Bindable var s = settings
         Form {
             Section("Расположение") {
-                Picker("Плеер", selection: $s.playerPlacement) {
-                    ForEach(PlayerPlacement.allCases) { Text($0.title).tag($0) }
+                LayoutPicker()
+                if s.windowLayout == .sidebar {
+                    Picker("Плеер", selection: $s.playerPlacement) {
+                        ForEach(PlayerPlacement.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.radioGroup)
                 }
-                .pickerStyle(.radioGroup)
                 Toggle("Кнопка «Нравится» в плеере", isOn: $s.showLikeInPlayer)
                 Toggle("Показывать оставшееся время", isOn: $s.showRemainingTime)
                 Toggle("Мини-плеер в строке меню", isOn: $s.showMenuBarPlayer)

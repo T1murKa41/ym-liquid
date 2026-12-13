@@ -32,33 +32,41 @@ struct WaveSettingsBar: View {
     var body: some View {
         @Bindable var s = settings
         GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                chip(s.waveActivity.title, s.waveActivity.icon) {
-                    Picker("Занятие", selection: $s.waveActivity) {
-                        ForEach(WaveActivity.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                    }.pickerStyle(.inline)
-                }
-                chip(s.waveDiversity.title, s.waveDiversity.icon) {
-                    Picker("Характер", selection: $s.waveDiversity) {
-                        ForEach(WaveDiversity.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                    }.pickerStyle(.inline)
-                }
-                chip(s.waveMood.title, s.waveMood.icon) {
-                    Picker("Настроение", selection: $s.waveMood) {
-                        ForEach(WaveMood.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                    }.pickerStyle(.inline)
-                }
-                chip(s.waveLanguage.title, s.waveLanguage.icon) {
-                    Picker("Язык", selection: $s.waveLanguage) {
-                        ForEach(WaveLanguage.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                    }.pickerStyle(.inline)
-                }
+            ViewThatFits(in: .horizontal) {
+                filters
+                filters.labelStyle(.iconOnly)
             }
         }
         .onChange(of: s.waveActivity) { retune() }
         .onChange(of: s.waveDiversity) { retune() }
         .onChange(of: s.waveMood) { retune() }
         .onChange(of: s.waveLanguage) { retune() }
+    }
+
+    private var filters: some View {
+        @Bindable var s = settings
+        return HStack(spacing: 8) {
+            chip(s.waveActivity.title, s.waveActivity.icon) {
+                Picker("Занятие", selection: $s.waveActivity) {
+                    ForEach(WaveActivity.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }.pickerStyle(.inline)
+            }
+            chip(s.waveDiversity.title, s.waveDiversity.icon) {
+                Picker("Характер", selection: $s.waveDiversity) {
+                    ForEach(WaveDiversity.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }.pickerStyle(.inline)
+            }
+            chip(s.waveMood.title, s.waveMood.icon) {
+                Picker("Настроение", selection: $s.waveMood) {
+                    ForEach(WaveMood.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }.pickerStyle(.inline)
+            }
+            chip(s.waveLanguage.title, s.waveLanguage.icon) {
+                Picker("Язык", selection: $s.waveLanguage) {
+                    ForEach(WaveLanguage.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }.pickerStyle(.inline)
+            }
+        }
     }
 
     private func retune() { Task { await model.applyWaveSettings() } }
@@ -71,6 +79,7 @@ struct WaveSettingsBar: View {
         }
         .menuIndicator(.hidden)
         .buttonStyle(.glass)
+        .help(title)
         .foregroundStyle(onDark ? .white : .primary)
         .fixedSize()
     }

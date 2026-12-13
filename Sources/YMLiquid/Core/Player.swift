@@ -399,8 +399,12 @@ final class Player {
         return AVPlayerItem(url: url)
     }
 
+    func refreshMeter() {
+        if let item = av.currentItem, item.audioMix == nil { attachTap(item) }
+    }
+
     private func attachTap(_ item: AVPlayerItem) {
-        guard settings.reactiveBackground else { return }
+        guard settings.reactiveBackground || settings.interfaceMode == .retro else { return }
         Task {
             if let mix = await AudioTap.mix(for: item) { item.audioMix = mix }
         }

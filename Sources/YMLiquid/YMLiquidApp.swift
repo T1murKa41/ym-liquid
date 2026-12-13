@@ -69,6 +69,30 @@ struct PlaybackCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandMenu("Интерфейс") {
+            Picker("Компоновка", selection: Bindable(model.settings).windowLayout) {
+                ForEach(WindowLayout.allCases) { layout in
+                    Text(layout.title).tag(layout)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            ForEach(InterfaceMode.allCases) { mode in
+                Button {
+                    model.settings.switchMode(to: mode)
+                } label: {
+                    if mode == model.settings.interfaceMode {
+                        Label(mode.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(mode.rawValue)
+                    }
+                }
+            }
+            Divider()
+            ForEach(model.settings.presets.saved) { preset in
+                Button(preset.name) { model.settings.loadPreset(preset) }
+            }
+        }
         CommandMenu("Воспроизведение") {
             Button("Открыть мини-плеер") { openWindow(id: "mini-player") }
                 .keyboardShortcut("m", modifiers: [.command, .option])

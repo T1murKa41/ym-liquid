@@ -31,15 +31,89 @@ struct MainView: View {
     var body: some View {
         @Bindable var model = model
         ZStack {
-            NavigationSplitView {
-                Sidebar()
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
-            } detail: {
-                NavigationStack(path: $model.path) {
-                    detail(for: model.selection ?? .home)
-                        .navigationDestination(for: Route.self) { detail(for: $0) }
+            switch settings.windowLayout {
+            case .sidebar:
+                sidebarLayout
+            case .tabs:
+                VStack(spacing: 0) {
+                    LibraryNavigation().padding(.vertical, 8)
+                    library
+                        .inspector(isPresented: $model.showQueue) { SidePanel() }
+                    FloatingPlayerBar().padding([.horizontal, .bottom], 14)
                 }
-                .scrollContentBackground(.hidden)
+                .background { AmbientBackground() }
+            case .studio:
+                HStack(spacing: 10) {
+                    LibraryNavigation()
+                    library
+                    StudioDeck()
+                }
+                .padding(12)
+                .background { AmbientBackground() }
+            case .dock:
+                VStack(spacing: 10) {
+                    FloatingPlayerBar()
+                    HStack(spacing: 12) {
+                        library
+                        if model.showQueue {
+                            SidePanel()
+                                .frame(width: 300)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                        }
+                    }
+                    LibraryNavigation()
+                }
+                .padding(12)
+                .background { AmbientBackground() }
+            }
+
+            if model.isOffline {
+                VStack { OfflineBanner().padding(.top, 60); Spacer() }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if model.showNowPlaying {
+                NowPlayingView()
+                    .id(settings.interfaceMode)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(1)
+            }
+        }
+        .onChange(of: settings.windowLayout, initial: true) { previous, layout in
+            if previous != layout { model.showNowPlaying = false }
+            if layout == .dock { model.showQueue = true }
+        }
+        .onChange(of: settings.interfaceMode, initial: true) { previous, current in
+            player.refreshMeter()
+            if current == .immersive && player.current != nil {
+                model.showNowPlaying = true
+            } else if previous == .immersive && current != .immersive {
+                model.showNowPlaying = false
+            }
+        }
+        .onChange(of: player.current == nil) { wasEmpty, empty in
+            if wasEmpty && !empty && settings.interfaceMode == .immersive {
+                model.showNowPlaying = true
+            }
+        }
+    }
+
+    private var library: some View {
+        @Bindable var model = model
+        return NavigationStack(path: $model.path) {
+            detail(for: model.selection ?? .home)
+                .navigationDestination(for: Route.self) { detail(for: $0) }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    private var sidebarLayout: some View {
+        @Bindable var model = model
+        return NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
+        } detail: {
+            library
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if settings.playerPlacement == .floating {
                         FloatingPlayerBar()
@@ -50,41 +124,29 @@ struct MainView: View {
                 }
                 .background { AmbientBackground() }
                 .inspector(isPresented: $model.showQueue) { SidePanel() }
-            }
-            .searchable(text: $model.searchQuery, placement: .sidebar, prompt: "Поиск")
-            .toolbar(removing: settings.playerPlacement == .toolbar ? .title : nil)
-            .toolbar {
-                if settings.playerPlacement == .toolbar {
-                    ToolbarItem(placement: .navigation) {
-                        TransportControls().padding(.horizontal, 8)
-                    }
-                    ToolbarItem(placement: .principal) {
-                        LCDView()
-                    }
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        PlaybackOptionsMenu()
-                        Button { model.toggleSidePanel(.lyrics) } label: {
-                            Image(systemName: "quote.bubble")
-                        }
-                        .help("Текст песни")
-                        Button { model.toggleSidePanel(.queue) } label: {
-                            Image(systemName: "list.bullet")
-                        }
-                        .help("Очередь")
-                        VolumeControl(width: 80).padding(.horizontal, 6)
-                    }
+        }
+        .searchable(text: $model.searchQuery, placement: .sidebar, prompt: "Поиск")
+        .toolbar(removing: settings.playerPlacement == .toolbar ? .title : nil)
+        .toolbar {
+            if settings.playerPlacement == .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    TransportControls().padding(.horizontal, 8)
                 }
-            }
-
-            if model.isOffline {
-                VStack { OfflineBanner().padding(.top, 60); Spacer() }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            if model.showNowPlaying {
-                NowPlayingView()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(1)
+                ToolbarItem(placement: .principal) {
+                    LCDView()
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    PlaybackOptionsMenu()
+                    Button { model.toggleSidePanel(.lyrics) } label: {
+                        Image(systemName: "quote.bubble")
+                    }
+                    .help("Текст песни")
+                    Button { model.toggleSidePanel(.queue) } label: {
+                        Image(systemName: "list.bullet")
+                    }
+                    .help("Очередь")
+                    VolumeControl(width: 80).padding(.horizontal, 6)
+                }
             }
         }
     }

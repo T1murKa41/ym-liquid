@@ -51,11 +51,13 @@ extension View {
 // MARK: - Animated liquid backdrop
 
 struct LiquidMesh: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var colors: [Color] = [.indigo, .purple, .pink, .orange, .yellow, .pink, .purple, .blue, .indigo]
     var speed: Double = 0.25
 
     var body: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(paused: reduceMotion || settings.interfaceMode == .minimal)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate * speed
             MeshGradient(
                 width: 3, height: 3,
