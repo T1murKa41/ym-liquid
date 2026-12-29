@@ -382,7 +382,14 @@ struct NowPlayingCover: View {
     let size: CGFloat
     @Environment(Player.self) private var player
     @Environment(AppSettings.self) private var settings
+    @Environment(\.backgroundObscured) private var obscured
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var angle: Double = 0
+
+    private var rotating: Bool {
+        !settings.effectsPaused && !obscured && !reduceMotion && scenePhase == .active && settings.nowPlayingCover != .square && player.isPlaying
+    }
 
     var body: some View {
         Group {
@@ -413,8 +420,8 @@ struct NowPlayingCover: View {
             }
         }
         .shadow(color: .black.opacity(0.45), radius: 40, y: 20)
-        .task(id: player.isPlaying) {
-            guard settings.nowPlayingCover != .square, player.isPlaying else { return }
+        .task(id: rotating) {
+            guard rotating else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(33))
                 angle = (angle + 0.6).truncatingRemainder(dividingBy: 360)
@@ -538,7 +545,8 @@ struct NowPlayingView: View {
         }
         .onAppear { showLyrics = immersive }
         .onContinuousHover { phase in
-            if case .active = phase, immersive {
+            if case .active = phase, immersive, !reduceMotion,
+               hideControls || Date.now.timeIntervalSince(lastInteraction) >= 0.2 {
                 lastInteraction = .now
                 hideControls = false
             }

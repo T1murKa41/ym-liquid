@@ -55,6 +55,12 @@ struct YMLiquidApp: App {
 
     private func themed<V: View>(_ view: V) -> some View {
         view
+            .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+                model.settings.updatePowerState()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                model.settings.updatePowerState()
+            }
             .environment(model)
             .environment(model.player)
             .environment(model.settings)

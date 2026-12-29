@@ -182,6 +182,22 @@ final class AppSettings {
         }
     }
 
+    var energySaver = AppSettings.b("energySaver", true) {
+        didSet { Self.d.set(energySaver, forKey: "energySaver") }
+    }
+    private(set) var systemLimitsEffects = AppSettings.shouldLimitEffects()
+
+    private static func shouldLimitEffects() -> Bool {
+        let process = ProcessInfo.processInfo
+        return process.thermalState != .nominal || process.isLowPowerModeEnabled
+    }
+
+    func updatePowerState() {
+        systemLimitsEffects = Self.shouldLimitEffects()
+    }
+
+    var effectsPaused: Bool { energySaver || systemLimitsEffects }
+
     // Appearance
     var theme = AppSettings.e("theme", ThemeMode.system) { didSet { Self.d.set(theme.rawValue, forKey: "theme") } }
     var accent = AppSettings.e("accent", AccentChoice.pink) { didSet { Self.d.set(accent.rawValue, forKey: "accent") } }
@@ -272,6 +288,7 @@ final class AppSettings {
     }
 
     func resetAll() {
+        energySaver = true
         windowLayout = .sidebar
         interfaceMode = .native
         presets.edits.removeAll()

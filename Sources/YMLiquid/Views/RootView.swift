@@ -31,41 +31,44 @@ struct MainView: View {
     var body: some View {
         @Bindable var model = model
         ZStack {
-            switch settings.windowLayout {
-            case .sidebar:
-                sidebarLayout
-            case .tabs:
-                VStack(spacing: 0) {
-                    LibraryNavigation().padding(.vertical, 8)
-                    library
-                        .inspector(isPresented: $model.showQueue) { SidePanel() }
-                    FloatingPlayerBar().padding([.horizontal, .bottom], 14)
-                }
-                .background { AmbientBackground() }
-            case .studio:
-                HStack(spacing: 10) {
-                    LibraryNavigation()
-                    library
-                    StudioDeck()
-                }
-                .padding(12)
-                .background { AmbientBackground() }
-            case .dock:
-                VStack(spacing: 10) {
-                    FloatingPlayerBar()
-                    HStack(spacing: 12) {
+            Group {
+                switch settings.windowLayout {
+                case .sidebar:
+                    sidebarLayout
+                case .tabs:
+                    VStack(spacing: 0) {
+                        LibraryNavigation().padding(.vertical, 8)
                         library
-                        if model.showQueue {
-                            SidePanel()
-                                .frame(width: 300)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-                        }
+                            .inspector(isPresented: $model.showQueue) { SidePanel() }
+                        FloatingPlayerBar().padding([.horizontal, .bottom], 14)
                     }
-                    LibraryNavigation()
+                    .background { AmbientBackground() }
+                case .studio:
+                    HStack(spacing: 10) {
+                        LibraryNavigation()
+                        library
+                        StudioDeck()
+                    }
+                    .padding(12)
+                    .background { AmbientBackground() }
+                case .dock:
+                    VStack(spacing: 10) {
+                        FloatingPlayerBar()
+                        HStack(spacing: 12) {
+                            library
+                            if model.showQueue {
+                                SidePanel()
+                                    .frame(width: 300)
+                                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                            }
+                        }
+                        LibraryNavigation()
+                    }
+                    .padding(12)
+                    .background { AmbientBackground() }
                 }
-                .padding(12)
-                .background { AmbientBackground() }
             }
+            .environment(\.backgroundObscured, model.showNowPlaying)
 
             if model.isOffline {
                 VStack { OfflineBanner().padding(.top, 60); Spacer() }
@@ -83,8 +86,9 @@ struct MainView: View {
             if previous != layout { model.showNowPlaying = false }
             if layout == .dock { model.showQueue = true }
         }
+        .onChange(of: player.needsMeter, initial: true) { _, _ in player.refreshMeter() }
         .onChange(of: settings.interfaceMode, initial: true) { previous, current in
-            player.refreshMeter()
+
             if current == .immersive && player.current != nil {
                 model.showNowPlaying = true
             } else if previous == .immersive && current != .immersive {

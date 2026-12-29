@@ -68,6 +68,13 @@ private struct AppearanceSettings: View {
                 LayoutPicker().pickerStyle(.segmented).labelsHidden()
                 Text(s.windowLayout.description).font(.callout).foregroundStyle(.secondary)
             }
+            Section("Энергопотребление") {
+                Toggle("Экономный режим", isOn: $s.energySaver)
+                Text(s.systemLimitsEffects
+                     ? "Анимации приостановлены из-за нагрева или режима энергосбережения macOS."
+                     : "Останавливает движение градиентов, вращение обложек и анализ громкости для визуальных эффектов.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             ModeGallery()
             Section("Тема") {
                 Picker("Оформление", selection: $s.theme) {
@@ -98,6 +105,7 @@ private struct AppearanceSettings: View {
                 }
                 .pickerStyle(.segmented)
                 Toggle("Фон «дышит» в такт музыке", isOn: $s.reactiveBackground)
+                    .disabled(s.effectsPaused)
                 Toggle("Подкрашивать стекло цветом обложки", isOn: $s.tintGlass)
                 if s.tintGlass {
                     LabeledContent("Сила оттенка") { Slider(value: $s.glassTintAmount, in: 0.05...0.7) }

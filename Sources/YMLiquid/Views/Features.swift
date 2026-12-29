@@ -4,14 +4,18 @@ import SwiftUI
 
 struct BreathingModifier: ViewModifier {
     var strength: Double = 1
+    @Environment(\.backgroundObscured) private var obscured
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Player.self) private var player
     @Environment(AppSettings.self) private var settings
 
     // One stable view tree: switching branches used to rebuild the artwork and flash the placeholder.
     // Only a slow, small scale — no brightness or saturation pulses.
     func body(content: Content) -> some View {
-        let active = settings.reactiveBackground && player.isPlaying
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !active)) { _ in
+        let active = !settings.effectsPaused && strength > 0 && !obscured && !reduceMotion && scenePhase == .active
+            && settings.reactiveBackground && player.isPlaying
+        TimelineView(.animation(minimumInterval: 1 / 20, paused: !active)) { _ in
             let level = active ? Double(LevelMeter.shared.smoothed) : 0
             content.scaleEffect(1 + level * 0.035 * strength)
         }

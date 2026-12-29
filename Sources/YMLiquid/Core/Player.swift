@@ -7,17 +7,33 @@ import SwiftUI
 final class Player {
     enum RepeatMode: String, Codable { case off, all, one }
 
-    private(set) var queue: [Track] = []
-    private(set) var index: Int?
+    private(set) var queue: [Track] = [] {
+        didSet { snapshotID = nil }
+    }
+    private(set) var index: Int? {
+        // A wave snapshot contains only the currently playing track.
+        didSet { if isWave { snapshotID = nil } }
+    }
     private(set) var isPlaying = false
     private(set) var isBuffering = false
     private(set) var duration: Double = 0
-    private(set) var isWave = false
+    private(set) var isWave = false {
+        didSet { snapshotID = nil }
+    }
     private(set) var isShuffled = false
     private(set) var coverColor: Color?
     private(set) var sleepTimerEnd: Date?
     private(set) var waveStation = "user:onyourwave"
+    // Older sessions have no ID and use the original inline position until the next save.
+    private struct Position: Codable {
+        let snapshotID: UUID
+        let index: Int
+        let time: Double
+        let repeatMode: RepeatMode
+    }
+
     private struct Session: Codable {
+        var id: UUID?
         var queue: [Track]
         var originalOrder: [Track]
         var index: Int
@@ -30,6 +46,7 @@ final class Player {
 
     private(set) var recentTracks = (UserDefaults.standard.data(forKey: "recentTracks")
         .flatMap { try? JSONDecoder().decode([Track].self, from: $0) }) ?? []
+    @ObservationIgnored private var snapshotID: UUID?
     @ObservationIgnored private var lastSave = Date.distantPast
     @ObservationIgnored private var resumePosition: Double?
     @ObservationIgnored private var sessionEnabled = false
@@ -42,25 +59,43 @@ final class Player {
               saved.queue.indices.contains(saved.index) else { return }
         queue = saved.queue
         originalOrder = saved.originalOrder
+        let position = UserDefaults.standard.data(forKey: "playbackPosition")
+            .flatMap { try? JSONDecoder().decode(Position.self, from: $0) }
         index = saved.index
         isWave = saved.wave
         waveStation = saved.station
         isShuffled = saved.shuffled
         repeatMode = saved.repeatMode
-        duration = current?.duration ?? 0
+        snapshotID = saved.id
         currentTime = saved.time
-        resumePosition = saved.time
+        if let position, position.snapshotID == saved.id, saved.queue.indices.contains(position.index) {
+            index = position.index
+            currentTime = position.time
+            repeatMode = position.repeatMode
+        }
+        duration = current?.duration ?? 0
+        resumePosition = currentTime
         if let current { updateCoverColor(for: current); updateNowPlayingInfo() }
     }
 
     func saveSession() {
         guard sessionEnabled, let index, queue.indices.contains(index) else { return }
-        let savedQueue = isWave ? [queue[index]] : queue
-        let session = Session(queue: savedQueue, originalOrder: isWave ? savedQueue : originalOrder,
-                              index: isWave ? 0 : index, time: currentTime.isFinite ? max(0, currentTime) : 0,
-                              wave: isWave, station: waveStation, shuffled: isShuffled, repeatMode: repeatMode)
-        if let data = try? JSONEncoder().encode(session) {
-            UserDefaults.standard.set(data, forKey: "playbackSession")
+        let time = currentTime.isFinite ? max(0, currentTime) : 0
+        let savedIndex = isWave ? 0 : index
+        let defaults = UserDefaults.standard
+        if let snapshotID {
+            let position = Position(snapshotID: snapshotID, index: savedIndex, time: time, repeatMode: repeatMode)
+            guard let data = try? JSONEncoder().encode(position) else { return }
+            defaults.set(data, forKey: "playbackPosition")
+        } else {
+            let id = UUID()
+            let savedQueue = isWave ? [queue[index]] : queue
+            let session = Session(id: id, queue: savedQueue, originalOrder: isWave ? savedQueue : originalOrder,
+                                  index: savedIndex, time: time, wave: isWave, station: waveStation,
+                                  shuffled: isShuffled, repeatMode: repeatMode)
+            guard let data = try? JSONEncoder().encode(session) else { return }
+            defaults.set(data, forKey: "playbackSession")
+            snapshotID = id
         }
         lastSave = .now
     }
@@ -159,10 +194,10 @@ final class Player {
 
             observers.append(p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak p] time in
                 MainActor.assumeIsolated {
-                    guard let self, let p, p === self.av, !self.isScrubbing else { return }
+                    guard let self, let p, p === self.av, p.currentItem != nil, time.seconds.isFinite, !self.isScrubbing else { return }
                     self.currentTime = time.seconds
                     if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
-                    if self.av.currentItem != nil, Date.now.timeIntervalSince(self.lastSave) >= 5 {
+                    if Date.now.timeIntervalSince(self.lastSave) >= 5 {
                         self.saveSession()
                     }
                     self.checkCrossfade()
@@ -362,6 +397,7 @@ final class Player {
     func stop() {
         resumePosition = nil
         UserDefaults.standard.removeObject(forKey: "playbackSession")
+        UserDefaults.standard.removeObject(forKey: "playbackPosition")
         loadTask?.cancel()
         crossfadeTask?.cancel()
         crossfading = false
@@ -399,14 +435,27 @@ final class Player {
         return AVPlayerItem(url: url)
     }
 
+    var needsMeter: Bool {
+        !settings.effectsPaused && (settings.reactiveBackground || settings.interfaceMode == .retro)
+    }
+
     func refreshMeter() {
-        if let item = av.currentItem, item.audioMix == nil { attachTap(item) }
+        if !needsMeter {
+            for player in players where player.currentItem?.audioMix != nil {
+                player.currentItem?.audioMix = nil
+            }
+            LevelMeter.shared.reset()
+        } else if let item = av.currentItem, item.audioMix == nil {
+            attachTap(item)
+        }
     }
 
     private func attachTap(_ item: AVPlayerItem) {
-        guard settings.reactiveBackground || settings.interfaceMode == .retro else { return }
+        guard needsMeter else { return }
         Task {
-            if let mix = await AudioTap.mix(for: item) { item.audioMix = mix }
+            guard let mix = await AudioTap.mix(for: item), needsMeter,
+                  av.currentItem === item, item.audioMix == nil else { return }
+            item.audioMix = mix
         }
     }
 

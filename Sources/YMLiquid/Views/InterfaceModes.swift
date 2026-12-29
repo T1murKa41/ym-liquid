@@ -112,12 +112,16 @@ private struct ModePreview: View {
 }
 
 struct RetroMeter: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.backgroundObscured) private var obscured
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(Player.self) private var player
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 24, paused: !player.isPlaying || reduceMotion)) { _ in
-            let level = player.isPlaying ? Double(LevelMeter.shared.smoothed) : 0
+        let paused = settings.effectsPaused || obscured || scenePhase != .active || !player.isPlaying || reduceMotion
+        TimelineView(.animation(minimumInterval: 1 / 24, paused: paused)) { _ in
+            let level = paused ? 0 : Double(LevelMeter.shared.smoothed)
             ZStack(alignment: .bottom) {
                 ForEach(-5...5, id: \.self) { tick in
                     Rectangle().fill(tick > 3 ? Color.red : Color.black.opacity(0.65))

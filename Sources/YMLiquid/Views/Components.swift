@@ -50,15 +50,24 @@ extension View {
 
 // MARK: - Animated liquid backdrop
 
+extension EnvironmentValues {
+    @Entry var backgroundObscured = false
+}
+
 struct LiquidMesh: View {
+    @Environment(\.backgroundObscured) private var obscured
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(Player.self) private var player
     @Environment(AppSettings.self) private var settings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var colors: [Color] = [.indigo, .purple, .pink, .orange, .yellow, .pink, .purple, .blue, .indigo]
     var speed: Double = 0.25
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion || settings.interfaceMode == .minimal)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate * speed
+        let paused = settings.effectsPaused || obscured || reduceMotion || settings.interfaceMode == .minimal
+            || scenePhase != .active || !player.isPlaying
+        TimelineView(.animation(minimumInterval: speed <= 0.25 ? 1 / 15 : 1 / 24, paused: paused)) { ctx in
+            let t = paused ? 0 : ctx.date.timeIntervalSinceReferenceDate * speed
             MeshGradient(
                 width: 3, height: 3,
                 points: [
@@ -105,7 +114,7 @@ struct AmbientBackground: View {
                 EmptyView()
             }
         }
-        .breathing()
+        .breathing(settings.background == .plain ? 0 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
         .clipped()
