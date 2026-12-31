@@ -19,7 +19,9 @@ struct YMLiquidApp: App {
                 .frame(minWidth: 1000, minHeight: 660)
                 .onOpenURL { url in
                     guard url.scheme == "ymliquid" else { return }
-                    switch url.host {
+                    guard let action = url.host else { return }
+                    switch action {
+                    case "previous", "play", "pause", "next": model.handleWidgetAction(action)
                     case "mini": openWindow(id: "mini-player")
                     case "recent": model.selection = .recent
                     case "downloads": model.selection = .downloads
@@ -29,6 +31,7 @@ struct YMLiquidApp: App {
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     model.player.saveSession()
+                    model.player.widgetPublisher.update(track: model.player.current, playing: false, immediately: true)
                 }
                 .onAppear { NSApplication.shared.activate() }
         }

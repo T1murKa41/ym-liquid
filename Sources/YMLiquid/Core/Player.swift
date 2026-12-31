@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 @Observable
 final class Player {
+    let widgetPublisher = WidgetPublisher()
+
     enum RepeatMode: String, Codable { case off, all, one }
 
     private(set) var queue: [Track] = [] {
@@ -222,6 +224,7 @@ final class Player {
 
     private func syncStatus() {
         isPlaying = av.timeControlStatus != .paused
+        widgetPublisher.update(track: current, playing: isPlaying)
         isBuffering = av.timeControlStatus == .waitingToPlayAtSpecifiedRate
         if !isPlaying { LevelMeter.shared.reset() }
         updateNowPlayingPlayback()
@@ -409,6 +412,7 @@ final class Player {
         duration = 0
         coverColor = nil
         setSleepTimer(minutes: nil)
+        widgetPublisher.update(track: nil, playing: false)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
@@ -651,6 +655,7 @@ final class Player {
 
     private func updateNowPlayingInfo() {
         guard let track = current else { return }
+        widgetPublisher.update(track: track, playing: isPlaying)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.displayTitle,
             MPMediaItemPropertyArtist: track.artistNames,
@@ -664,6 +669,7 @@ final class Player {
         if let url = track.coverURL(600) {
             Task {
                 guard let img = await ImageCache.shared.image(for: url), self.current == track else { return }
+                self.widgetPublisher.update(track: track, playing: self.isPlaying, image: img)
                 let art = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
                 MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] = art
             }

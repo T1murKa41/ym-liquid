@@ -46,7 +46,33 @@ enum Route: Hashable {
 final class AppModel {
     enum Phase { case restoring, signedOut, signedIn }
 
-    private(set) var phase: Phase = .restoring
+    private var pendingWidgetAction: String?
+    private(set) var phase: Phase = .restoring {
+        didSet {
+            if phase == .signedIn, let action = pendingWidgetAction {
+                pendingWidgetAction = nil
+                handleWidgetAction(action)
+            } else if phase == .signedOut {
+                pendingWidgetAction = nil
+                player.widgetPublisher.update(track: nil, playing: false)
+            }
+        }
+    }
+
+    func handleWidgetAction(_ action: String) {
+        if phase == .restoring {
+            pendingWidgetAction = action
+            return
+        }
+        guard phase == .signedIn, player.current != nil else { return }
+        switch action {
+        case "previous": player.previous()
+        case "next": player.next()
+        case "pause" where player.isPlaying: player.togglePlay()
+        case "play" where !player.isPlaying: player.togglePlay()
+        default: break
+        }
+    }
     private(set) var api: YandexMusicAPI?
     private(set) var account: Account?
     private(set) var playlists: [Playlist] = []
@@ -133,8 +159,8 @@ final class AppModel {
                 isOffline = true
                 self.api = api
                 downloads.api = api
-                phase = .signedIn
                 player.restoreSession()
+                phase = .signedIn
                 selection = .downloads
             } else {
                 authError = error.localizedDescription

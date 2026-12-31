@@ -89,6 +89,9 @@ struct LibraryWidget: Widget {
 @main
 struct YMLiquidWidgets: WidgetBundle {
     var body: some Widget {
+        #if YM_SHARED_WIDGET
+        NowPlayingWidget()
+        #endif
         PlaybackWidget()
         LibraryWidget()
     }
